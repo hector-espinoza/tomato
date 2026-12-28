@@ -15,11 +15,15 @@ const mxnCompactFormatter = new Intl.NumberFormat('es-MX', {
   maximumFractionDigits: 0,
 });
 
-export function formatMXN(value: number): string {
+export const MASKED_AMOUNT = '••••••';
+
+export function formatMXN(value: number, hideAmounts = false): string {
+  if (hideAmounts) return MASKED_AMOUNT;
   return mxnFormatter.format(Number.isFinite(value) ? value : 0);
 }
 
-export function formatMXNCompact(value: number): string {
+export function formatMXNCompact(value: number, hideAmounts = false): string {
+  if (hideAmounts) return MASKED_AMOUNT;
   return mxnCompactFormatter.format(Number.isFinite(value) ? value : 0);
 }
 

@@ -15,6 +15,19 @@
       },
       "required": ["ownerId", "theme", "language", "timezone", "updatedAt"]
     },
+    "StoreLogo": {
+      "title": "Store Logo Image",
+      "description": "Server-validated store logo image stored per owner (max 200 KB raw PNG/JPEG/WebP/GIF)",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Owner UID", "maxLength": 128 },
+        "mimeType": { "type": "string", "description": "Verified image MIME type", "pattern": "^image/(png|jpeg|webp|gif)$" },
+        "sizeBytes": { "type": "number", "description": "Validated raw byte size (<= 204800)" },
+        "dataUrl": { "type": "string", "description": "Base64 data URL", "maxLength": 280000 },
+        "updatedAt": { "type": "string", "description": "ISO timestamp", "maxLength": 40 }
+      },
+      "required": ["ownerId", "mimeType", "sizeBytes", "dataUrl", "updatedAt"]
+    },
     "Transaction": {
       "title": "Cash Flow Transaction",
       "description": "Daily store income and expense entry in MXN",
@@ -158,7 +171,11 @@
   "firestore": {
     "/profiles/{userId}": {
       "schema": "UserProfile",
-      "description": "Owner display preferences (theme, language, timezone, store name)"
+      "description": "Owner display preferences (theme, language, timezone, fontSize, store name)"
+    },
+    "/store_logos/{userId}": {
+      "schema": "StoreLogo",
+      "description": "Server-validated store logo image per owner (read-only from client)"
     },
     "/transactions/{transactionId}": {
       "schema": "Transaction",

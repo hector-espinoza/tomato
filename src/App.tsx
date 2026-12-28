@@ -6,6 +6,8 @@ import {
   ChevronRight,
   Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
   LayoutDashboard,
   LogIn,
   LogOut,
@@ -122,6 +124,7 @@ export function App() {
   const [monthKey, setMonthKey] = useState<string>(() => currentMonthKey(timezone));
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [hideAmounts, setHideAmounts] = useState(false);
 
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txDefaultType, setTxDefaultType] = useState<TransactionType>('income');
@@ -165,6 +168,13 @@ export function App() {
     setSidebarOpen(false);
   };
 
+  const handleCloseMobileOrCollapse = () => {
+    setSidebarOpen(false);
+    if (typeof window !== 'undefined' && window.innerWidth > 960) {
+      setSidebarCollapsed(true);
+    }
+  };
+
   const brandDisplayName = store.profile.storeName?.trim() || 'Tomato';
 
   return (
@@ -179,21 +189,25 @@ export function App() {
         aria-label={tr(lang, 'Main navigation', 'Navegación principal')}
       >
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
-              <circle cx="32" cy="37" r="21" fill="#FFFDF9" fillOpacity="0.95" />
-              <circle cx="32" cy="37" r="17" fill="#C83E2B" />
-              <path
-                d="M32 10c-2 6-8 7-13 6 4 4 9 5 13 3 4 2 9 1 13-3-5 1-11 0-13-6z"
-                fill="#1E7A56"
-              />
-              <path
-                d="M32 8v8"
-                stroke="#1E7A56"
-                strokeWidth="4"
-                strokeLinecap="round"
-              />
-            </svg>
+          <div className={`brand-mark ${store.storeLogoUrl ? 'has-logo' : ''}`} aria-hidden={!store.storeLogoUrl}>
+            {store.storeLogoUrl ? (
+              <img src={store.storeLogoUrl} alt={brandDisplayName} className="brand-logo-img" />
+            ) : (
+              <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
+                <circle cx="32" cy="37" r="21" fill="#FFFDF9" fillOpacity="0.95" />
+                <circle cx="32" cy="37" r="17" fill="#C83E2B" />
+                <path
+                  d="M32 10c-2 6-8 7-13 6 4 4 9 5 13 3 4 2 9 1 13-3-5 1-11 0-13-6z"
+                  fill="#1E7A56"
+                />
+                <path
+                  d="M32 8v8"
+                  stroke="#1E7A56"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+              </svg>
+            )}
           </div>
           <div style={{ minWidth: 0 }}>
             <div className="brand-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -219,7 +233,7 @@ export function App() {
             className="sidebar-toggle-btn mobile-only"
             title={tr(lang, 'Close menu', 'Cerrar menú')}
             aria-label={tr(lang, 'Close menu', 'Cerrar menú')}
-            onClick={() => setSidebarOpen(false)}
+            onClick={handleCloseMobileOrCollapse}
           >
             <X size={18} />
           </button>
@@ -375,6 +389,26 @@ export function App() {
             )}
 
             <button
+              id="btn-toggle-amounts"
+              type="button"
+              className={`btn btn-sm ${hideAmounts ? 'btn-privacy-active' : 'btn-secondary'}`}
+              aria-pressed={hideAmounts}
+              title={
+                hideAmounts
+                  ? tr(lang, 'Show monetary values', 'Mostrar montos')
+                  : tr(lang, 'Hide monetary values', 'Ocultar montos')
+              }
+              onClick={() => setHideAmounts((prev) => !prev)}
+            >
+              {hideAmounts ? <EyeOff size={15} /> : <Eye size={15} />}
+              <span>
+                {hideAmounts
+                  ? tr(lang, 'Hidden', 'Ocultos')
+                  : tr(lang, 'Hide $', 'Ocultar $')}
+              </span>
+            </button>
+
+            <button
               id="btn-quick-transaction"
               className="btn btn-primary"
               onClick={() => openQuickTx('income')}
@@ -450,6 +484,7 @@ export function App() {
             <OverviewView
               lang={lang}
               timezone={timezone}
+              hideAmounts={hideAmounts}
               monthKey={monthKey}
               transactions={store.transactions}
               accounts={store.accounts}
@@ -467,6 +502,7 @@ export function App() {
           {section === 'caja' && (
             <CashFlowView
               lang={lang}
+              hideAmounts={hideAmounts}
               monthKey={monthKey}
               transactions={store.transactions}
               onAdd={openQuickTx}
@@ -479,6 +515,7 @@ export function App() {
             <AccountsView
               lang={lang}
               timezone={timezone}
+              hideAmounts={hideAmounts}
               accounts={store.accounts}
               contacts={store.contacts}
               onSaveAccount={store.saveAccount}
@@ -491,7 +528,9 @@ export function App() {
             <DirectoryDocsView
               lang={lang}
               timezone={timezone}
+              hideAmounts={hideAmounts}
               storeName={store.profile.storeName}
+              storeLogoUrl={store.storeLogoUrl}
               contacts={store.contacts}
               documents={store.documents}
               products={store.products}
@@ -506,6 +545,7 @@ export function App() {
           {section === 'inventario' && (
             <InventoryView
               lang={lang}
+              hideAmounts={hideAmounts}
               products={store.products}
               contacts={store.contacts}
               onSaveProduct={store.saveProduct}
@@ -518,6 +558,7 @@ export function App() {
             <PayrollView
               lang={lang}
               timezone={timezone}
+              hideAmounts={hideAmounts}
               monthKey={monthKey}
               employees={store.employees}
               payroll={store.payroll}
@@ -532,6 +573,7 @@ export function App() {
           {section === 'reportes' && (
             <ReportsView
               lang={lang}
+              hideAmounts={hideAmounts}
               monthKey={monthKey}
               transactions={store.transactions}
               accounts={store.accounts}
@@ -544,6 +586,10 @@ export function App() {
             <ProfileView
               user={store.user}
               authBusy={store.authBusy}
+              hideAmounts={hideAmounts}
+              storeLogoUrl={store.storeLogoUrl}
+              logoBusy={store.logoBusy}
+              logoError={store.logoError}
               profile={store.profile}
               syntheticBreakdown={store.syntheticBreakdown}
               seeding={store.seeding}
@@ -552,6 +598,8 @@ export function App() {
               onSignOut={store.handleSignOut}
               onPreviewChange={store.setPreviewPreferences}
               onSaveProfile={store.saveProfile}
+              onUploadLogo={store.uploadStoreLogo}
+              onRemoveLogo={store.removeStoreLogo}
               onSeedStore={store.seedMyStore}
               onDeleteSynthetic={store.deleteAllSyntheticData}
             />

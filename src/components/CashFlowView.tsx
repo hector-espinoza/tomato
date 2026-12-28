@@ -9,11 +9,12 @@ import {
   type Transaction,
   type TransactionType,
 } from '../types';
-import { formatDate, formatMonthLabel, formatMXN, matchesMonth } from '../utils/format';
+import { formatDate, formatMonthLabel, formatMXN as rawFormatMXN, matchesMonth } from '../utils/format';
 import { downloadCSV } from '../utils/export';
 
 interface CashFlowViewProps {
   lang: AppLanguage;
+  hideAmounts: boolean;
   monthKey: string;
   transactions: Transaction[];
   onAdd: (defaultType?: TransactionType) => void;
@@ -23,12 +24,14 @@ interface CashFlowViewProps {
 
 export const CashFlowView: React.FC<CashFlowViewProps> = ({
   lang,
+  hideAmounts,
   monthKey,
   transactions,
   onAdd,
   onEdit,
   onDelete,
 }) => {
+  const formatMXN = (v: number) => rawFormatMXN(v, hideAmounts);
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [queryText, setQueryText] = useState('');

@@ -8,12 +8,13 @@ import {
   type PayrollEntry,
   type PayrollStatus,
 } from '../types';
-import { formatDate, formatMonthLabel, formatMXN, matchesMonth, todayISO } from '../utils/format';
+import { formatDate, formatMonthLabel, formatMXN as rawFormatMXN, matchesMonth, todayISO } from '../utils/format';
 import { downloadCSV } from '../utils/export';
 
 interface PayrollViewProps {
   lang: AppLanguage;
   timezone: string;
+  hideAmounts: boolean;
   monthKey: string;
   employees: Employee[];
   payroll: PayrollEntry[];
@@ -33,6 +34,7 @@ interface PayrollViewProps {
 export const PayrollView: React.FC<PayrollViewProps> = ({
   lang,
   timezone,
+  hideAmounts,
   monthKey,
   employees,
   payroll,
@@ -42,6 +44,7 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
   onMarkPaid,
   onDeletePayroll,
 }) => {
+  const formatMXN = (v: number) => rawFormatMXN(v, hideAmounts);
   const [showEmpModal, setShowEmpModal] = useState(false);
   const [editingEmp, setEditingEmp] = useState<Employee | null>(null);
   const [empForm, setEmpForm] = useState({

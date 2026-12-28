@@ -16,7 +16,8 @@ A web application built to track daily finances and operations for an independen
   - **Font Size:** Adjustable `Small`, `Normal`, `Large`, and `Extra Large` text scaling (`A−` / `A+` controls and live preview).
   - **Language:** `English` (default) and `Español (México)`.
   - **Timezone:** Configurable IANA timezone (with browser auto-detect) for daily dates and overdue calculations.
-  - **Store Name:** Optional custom business name displayed across the app and printed documents.
+  - **Store Name & Logo:** Optional custom business name and server-validated store logo image (PNG, JPEG, WebP, or GIF, max 200 KB) displayed in the sidebar and on printed quotes/invoices.
+  - **Privacy Toggle:** One-click topbar toggle (`Hide $`) to quickly mask or reveal all monetary amounts across every view.
   - **Danger Zone:** Safe, confirmation-gated cleanup to permanently delete all synthetic test/sample data after testing while keeping real store records untouched.
 
 ## Local Development

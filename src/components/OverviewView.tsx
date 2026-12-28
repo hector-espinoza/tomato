@@ -22,8 +22,8 @@ import {
   currentMonthKey,
   formatDate,
   formatMonthLabel,
-  formatMXN,
-  formatMXNCompact,
+  formatMXN as rawFormatMXN,
+  formatMXNCompact as rawFormatMXNCompact,
   formatShortMonth,
   isOverdue,
   matchesMonth,
@@ -33,6 +33,7 @@ import {
 interface OverviewViewProps {
   lang: AppLanguage;
   timezone: string;
+  hideAmounts: boolean;
   monthKey: string;
   transactions: Transaction[];
   accounts: Account[];
@@ -49,6 +50,7 @@ interface OverviewViewProps {
 export const OverviewView: React.FC<OverviewViewProps> = ({
   lang,
   timezone,
+  hideAmounts,
   monthKey,
   transactions,
   accounts,
@@ -61,6 +63,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onNavigate,
   onQuickTransaction,
 }) => {
+  const formatMXN = (v: number) => rawFormatMXN(v, hideAmounts);
+  const formatMXNCompact = (v: number) => rawFormatMXNCompact(v, hideAmounts);
   const monthTransactions = useMemo(
     () => transactions.filter((t) => matchesMonth(t.date, monthKey)),
     [transactions, monthKey]

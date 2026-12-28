@@ -1,9 +1,61 @@
 import express from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initializeApp as initializeAdminApp, getApps as getAdminApps } from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+import { MAX_LOGO_BYTES, validateStoreLogoBuffer } from './server/logoValidator.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+function loadFirebaseRuntimeConfig() {
+  const cfgPath = path.join(__dirname, 'firebase-applet-config.json');
+  if (fs.existsSync(cfgPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+      return {
+        projectId: parsed.projectId || process.env.GOOGLE_CLOUD_PROJECT || '',
+        databaseId: parsed.firestoreDatabaseId || process.env.FIREBASE_DATABASE_ID || 'tomato-db',
+      };
+    } catch {
+      // Fall back to environment variables
+    }
+  }
+  return {
+    projectId: process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '',
+    databaseId: process.env.FIREBASE_DATABASE_ID || 'tomato-db',
+  };
+}
+
+const runtimeConfig = loadFirebaseRuntimeConfig();
+const adminApp =
+  getAdminApps().length > 0
+    ? getAdminApps()[0]
+    : initializeAdminApp(runtimeConfig.projectId ? { projectId: runtimeConfig.projectId } : undefined);
+const adminAuth = getAdminAuth(adminApp);
+const adminDb = getAdminFirestore(adminApp, runtimeConfig.databaseId);
+
+async function requireVerifiedUid(req, res) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authentication required. Please sign in with Google.' });
+    return null;
+  }
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken) {
+    res.status(401).json({ error: 'Missing authentication token.' });
+    return null;
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    return decoded.uid;
+  } catch {
+    res.status(401).json({ error: 'Invalid or expired authentication token.' });
+    return null;
+  }
+}
 
 const app = express();
 const port = Number(process.env.PORT) || 8080;
@@ -44,9 +96,75 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'tomato' });
 });
 
-app.use(express.static(distDir, { maxAge: '1h', index: false }));
+const rawLogoParser = express.raw({
+  type: '*/*',
+  limit: MAX_LOGO_BYTES + 1,
+});
+
+app.post(
+  '/api/profile/logo',
+  (req, res, next) => {
+    rawLogoParser(req, res, (err) => {
+      if (err) {
+        if (err.type === 'entity.too.large' || err.status === 413) {
+          return res.status(413).json({
+            error: `Image exceeds maximum size of ${Math.round(MAX_LOGO_BYTES / 1024)} KB.`,
+          });
+        }
+        return res.status(400).json({ error: 'Invalid upload payload.' });
+      }
+      return next();
+    });
+  },
+  async (req, res) => {
+    const uid = await requireVerifiedUid(req, res);
+    if (!uid) return;
+
+    const validation = validateStoreLogoBuffer(req.body, req.headers['content-type']);
+    if (!validation.ok) {
+      return res.status(validation.status).json({ error: validation.error });
+    }
+
+    const updatedAt = new Date().toISOString();
+    const record = {
+      ownerId: uid,
+      mimeType: validation.mimeType,
+      sizeBytes: validation.sizeBytes,
+      dataUrl: validation.dataUrl,
+      updatedAt,
+    };
+
+    try {
+      await adminDb.collection('store_logos').doc(uid).set(record);
+      return res.json(record);
+    } catch (err) {
+      console.error('Failed to persist store logo:', err);
+      return res.status(500).json({ error: 'Failed to save store logo. Please try again.' });
+    }
+  }
+);
+
+app.delete('/api/profile/logo', async (req, res) => {
+  const uid = await requireVerifiedUid(req, res);
+  if (!uid) return;
+  try {
+    await adminDb.collection('store_logos').doc(uid).delete();
+    return res.json({ deleted: true });
+  } catch (err) {
+    console.error('Failed to delete store logo:', err);
+    return res.status(500).json({ error: 'Failed to remove store logo.' });
+  }
+});
+
+// Cache hashed Vite assets aggressively, but never cache index.html so deploys appear immediately
+app.use(
+  '/assets',
+  express.static(path.join(distDir, 'assets'), { maxAge: '1y', immutable: true })
+);
+app.use(express.static(distDir, { maxAge: 0, index: false }));
 
 app.get('*', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.sendFile(path.join(distDir, 'index.html'));
 });
 

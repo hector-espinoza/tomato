@@ -20,12 +20,14 @@ import {
   type DocumentItem,
   type Product,
 } from '../types';
-import { addDaysISO, formatDate, formatMXN, todayISO } from '../utils/format';
+import { addDaysISO, formatDate, formatMXN as rawFormatMXN, todayISO } from '../utils/format';
 
 interface DirectoryDocsViewProps {
   lang: AppLanguage;
   timezone: string;
+  hideAmounts: boolean;
   storeName?: string;
+  storeLogoUrl?: string | null;
   contacts: Contact[];
   documents: BusinessDocument[];
   products: Product[];
@@ -51,7 +53,9 @@ const DOC_STATUSES: DocStatus[] = ['draft', 'sent', 'approved', 'paid', 'cancell
 export const DirectoryDocsView: React.FC<DirectoryDocsViewProps> = ({
   lang,
   timezone,
+  hideAmounts,
   storeName,
+  storeLogoUrl,
   contacts,
   documents,
   products,
@@ -61,6 +65,7 @@ export const DirectoryDocsView: React.FC<DirectoryDocsViewProps> = ({
   onUpdateDocumentStatus,
   onDeleteDocument,
 }) => {
+  const formatMXN = (v: number) => rawFormatMXN(v, hideAmounts);
   const [subTab, setSubTab] = useState<'contacts' | 'documents'>('contacts');
   const [roleFilter, setRoleFilter] = useState<'all' | ContactRole>('all');
   const [docFilter, setDocFilter] = useState<'all' | DocType>('all');
@@ -863,14 +868,23 @@ export const DirectoryDocsView: React.FC<DirectoryDocsViewProps> = ({
             <div className="modal-body">
               <div className="print-sheet">
                 <div className="toolbar" style={{ marginBottom: 18 }}>
-                  <div>
-                    <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.35rem', fontWeight: 700, color: 'var(--tomato)' }}>
-                      {storeName?.trim() || 'Tomato'}
-                    </div>
-                    <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
-                      {previewDoc.docType === 'quote'
-                        ? tr(lang, 'COMMERCIAL QUOTE', 'COTIZACIÓN COMERCIAL')
-                        : tr(lang, 'SALES INVOICE', 'NOTA DE VENTA')}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    {storeLogoUrl && (
+                      <img
+                        src={storeLogoUrl}
+                        alt={storeName?.trim() || 'Tomato'}
+                        style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover' }}
+                      />
+                    )}
+                    <div>
+                      <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.35rem', fontWeight: 700, color: 'var(--tomato)' }}>
+                        {storeName?.trim() || 'Tomato'}
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+                        {previewDoc.docType === 'quote'
+                          ? tr(lang, 'COMMERCIAL QUOTE', 'COTIZACIÓN COMERCIAL')
+                          : tr(lang, 'SALES INVOICE', 'NOTA DE VENTA')}
+                      </div>
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>

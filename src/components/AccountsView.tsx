@@ -8,12 +8,13 @@ import {
   type Contact,
   type PaymentMethod,
 } from '../types';
-import { formatDate, formatMXN, isOverdue, todayISO } from '../utils/format';
+import { formatDate, formatMXN as rawFormatMXN, isOverdue, todayISO } from '../utils/format';
 import { downloadCSV } from '../utils/export';
 
 interface AccountsViewProps {
   lang: AppLanguage;
   timezone: string;
+  hideAmounts: boolean;
   accounts: Account[];
   contacts: Contact[];
   onSaveAccount: (
@@ -35,12 +36,14 @@ const PAYMENT_METHODS: PaymentMethod[] = ['efectivo', 'tarjeta', 'transferencia'
 export const AccountsView: React.FC<AccountsViewProps> = ({
   lang,
   timezone,
+  hideAmounts,
   accounts,
   contacts,
   onSaveAccount,
   onRecordPayment,
   onDeleteAccount,
 }) => {
+  const formatMXN = (v: number) => rawFormatMXN(v, hideAmounts);
   const [kindTab, setKindTab] = useState<'all' | AccountKind>('all');
   const [statusFilter, setStatusFilter] = useState<'open' | 'all' | 'paid'>('open');
   const [search, setSearch] = useState('');

@@ -102,6 +102,9 @@ export function useTomatoStore() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [purgingSynthetic, setPurgingSynthetic] = useState(false);
+  const [storeLogoUrl, setStoreLogoUrl] = useState<string | null>(null);
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<Omit<UserProfile, 'ownerId' | 'updatedAt'>>(DEFAULT_PROFILE);
 
@@ -181,8 +184,10 @@ export function useTomatoStore() {
       setUser(currentUser);
       setAuthReady(true);
       setStoreError(null);
+      setLogoError(null);
 
       if (!currentUser) {
+        setStoreLogoUrl(null);
         setTransactions([]);
         setAccounts([]);
         setContacts([]);
@@ -229,6 +234,24 @@ export function useTomatoStore() {
         }
       );
       unsubs.push(unsubProfile);
+
+      // Subscribe to server-validated store logo document (read-only from client)
+      const logoRef = doc(db, 'store_logos', uid);
+      const unsubLogo = onSnapshot(
+        logoRef,
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as { dataUrl?: unknown };
+            setStoreLogoUrl(typeof data.dataUrl === 'string' ? data.dataUrl : null);
+          } else {
+            setStoreLogoUrl(null);
+          }
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.GET, `store_logos/${uid}`);
+        }
+      );
+      unsubs.push(unsubLogo);
 
       const subscribeCollection = <T extends { id: string }>(
         colName: string,
@@ -1108,6 +1131,100 @@ export function useTomatoStore() {
     showToast,
   ]);
 
+  const uploadStoreLogo = useCallback(
+    async (file: File): Promise<boolean> => {
+      setLogoError(null);
+      const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+      const maxBytes = 200 * 1024;
+      if (!allowedTypes.has(file.type)) {
+        setLogoError(
+          tr(
+            lang,
+            'Only PNG, JPEG, WebP, or GIF image files are allowed.',
+            'Solo se permiten imágenes PNG, JPEG, WebP o GIF.'
+          )
+        );
+        return false;
+      }
+      if (file.size === 0 || file.size > maxBytes) {
+        setLogoError(
+          tr(
+            lang,
+            'Image must be between 1 byte and 200 KB.',
+            'La imagen debe pesar máximo 200 KB.'
+          )
+        );
+        return false;
+      }
+
+      const activeUser = await ensureAuthenticated();
+      if (!activeUser) return false;
+
+      setLogoBusy(true);
+      try {
+        const idToken = await activeUser.getIdToken();
+        const res = await fetch('/api/profile/logo', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': file.type,
+          },
+          body: file,
+        });
+        const data = (await res.json().catch(() => ({}))) as { dataUrl?: string; error?: string };
+        if (!res.ok) {
+          setLogoError(
+            data.error ||
+              tr(lang, 'Could not upload logo image.', 'No se pudo subir el logotipo.')
+          );
+          return false;
+        }
+        if (typeof data.dataUrl === 'string') {
+          setStoreLogoUrl(data.dataUrl);
+        }
+        showToast(tr(lang, 'Store logo updated', 'Logotipo de la tienda actualizado'));
+        return true;
+      } catch {
+        setLogoError(
+          tr(lang, 'Network error uploading logo. Please try again.', 'Error de red al subir el logotipo.')
+        );
+        return false;
+      } finally {
+        setLogoBusy(false);
+      }
+    },
+    [ensureAuthenticated, lang, showToast]
+  );
+
+  const removeStoreLogo = useCallback(async (): Promise<boolean> => {
+    setLogoError(null);
+    const activeUser = await ensureAuthenticated();
+    if (!activeUser) return false;
+
+    setLogoBusy(true);
+    try {
+      const idToken = await activeUser.getIdToken();
+      const res = await fetch('/api/profile/logo', {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      if (!res.ok) {
+        setLogoError(tr(lang, 'Could not remove logo.', 'No se pudo eliminar el logotipo.'));
+        return false;
+      }
+      setStoreLogoUrl(null);
+      showToast(tr(lang, 'Store logo removed', 'Logotipo eliminado'));
+      return true;
+    } catch {
+      setLogoError(tr(lang, 'Network error removing logo.', 'Error de red al eliminar el logotipo.'));
+      return false;
+    } finally {
+      setLogoBusy(false);
+    }
+  }, [ensureAuthenticated, lang, showToast]);
+
   const isDemoMode = !user;
 
   return {
@@ -1120,6 +1237,9 @@ export function useTomatoStore() {
     isDemoMode,
     seeding,
     purgingSynthetic,
+    storeLogoUrl,
+    logoBusy,
+    logoError,
     profile,
     lang,
     timezone,
@@ -1144,6 +1264,8 @@ export function useTomatoStore() {
     handleSignOut,
     setPreviewPreferences,
     saveProfile,
+    uploadStoreLogo,
+    removeStoreLogo,
     saveTransaction,
     deleteTransaction,
     saveAccount,

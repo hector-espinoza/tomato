@@ -2,6 +2,7 @@ rules_version = '2';
 
 // Assumed Data Model (per-owner retail finance & admin collections in tomato-db):
 // - /profiles/{userId}: ownerId (== userId, immutable), storeName? (<=120), theme ('system'|'light'|'dark'), language ('en'|'es'), timezone (<=80), fontSize? ('small'|'normal'|'large'|'xlarge'), updatedAt (ISO-8601)
+// - /store_logos/{userId}: server-owned validated image (ownerId, mimeType, sizeBytes <= 204800, dataUrl, updatedAt)
 // - /transactions/{transactionId}: ownerId (immutable), type ('income'|'expense'), date (YYYY-MM-DD), amount (>0), category (<=60), paymentMethod, description (<=200), contactName? (<=120), reference? (<=80), isSynthetic? (bool), createdAt (ISO-8601, immutable)
 // - /accounts/{accountId}: ownerId (immutable), kind ('receivable'|'payable'), contactName (<=120), concept (<=200), totalAmount (>0), paidAmount (0..totalAmount), dueDate (YYYY-MM-DD), status ('pending'|'partial'|'paid'), notes? (<=300), isSynthetic? (bool), createdAt (ISO-8601, immutable)
 // - /contacts/{contactId}: ownerId (immutable), role ('client'|'supplier'), name (<=120), businessName? (<=120), phone? (<=30), email? (<=120), rfc? (<=20), address? (<=200), notes? (<=300), isSynthetic? (bool), createdAt (ISO-8601, immutable)
@@ -12,6 +13,7 @@ rules_version = '2';
 //
 // Access Matrix (strict single-owner isolation):
 // - /profiles/{userId}: get/create/update/delete by owner (userId == request.auth.uid) only; list denied.
+// - /store_logos/{userId}: get by owner only; list/create/update/delete denied from client SDK (written exclusively by server.js via Admin SDK).
 // - All 7 domain collections: get/list/update/delete by owner (resource.data.ownerId == request.auth.uid); create by authenticated owner with full schema validation and immutable ownerId/createdAt.
 
 service cloud.firestore {
@@ -242,6 +244,12 @@ service cloud.firestore {
         && areImmutableFieldsUnchanged(['ownerId'])
         && isValidProfile(request.resource.data);
       allow delete: if isOwner(userId);
+    }
+
+    // Server-owned collection written exclusively by server.js after verifying ID token, size (<=200 KB), and image magic bytes
+    match /store_logos/{userId} {
+      allow get: if isOwner(userId);
+      allow list, create, update, delete: if false;
     }
 
     match /transactions/{transactionId} {

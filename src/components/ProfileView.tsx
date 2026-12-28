@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type User } from 'firebase/auth';
 import {
   AlertTriangle,
   Clock,
   Globe,
+  ImagePlus,
   LogIn,
   LogOut,
   Minus,
@@ -31,6 +32,10 @@ import { formatMXN } from '../utils/format';
 interface ProfileViewProps {
   user: User | null;
   authBusy: boolean;
+  hideAmounts: boolean;
+  storeLogoUrl: string | null;
+  logoBusy: boolean;
+  logoError: string | null;
   profile: Omit<UserProfile, 'ownerId' | 'updatedAt'>;
   syntheticBreakdown: SyntheticBreakdown;
   seeding: boolean;
@@ -45,6 +50,8 @@ interface ProfileViewProps {
     timezone: string;
     fontSize: FontSizeMode;
   }) => Promise<boolean>;
+  onUploadLogo: (file: File) => Promise<boolean>;
+  onRemoveLogo: () => Promise<boolean>;
   onSeedStore: () => Promise<boolean>;
   onDeleteSynthetic: () => Promise<number>;
 }
@@ -68,6 +75,10 @@ function getFontSizeLabel(size: FontSizeMode, lang: AppLanguage): string {
 export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
   authBusy,
+  hideAmounts,
+  storeLogoUrl,
+  logoBusy,
+  logoError,
   profile,
   syntheticBreakdown,
   seeding,
@@ -76,10 +87,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSignOut,
   onPreviewChange,
   onSaveProfile,
+  onUploadLogo,
+  onRemoveLogo,
   onSeedStore,
   onDeleteSynthetic,
 }) => {
   const lang = profile.language;
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [storeName, setStoreName] = useState(profile.storeName || '');
   const [theme, setTheme] = useState<ThemeMode>(profile.theme);
   const [language, setLanguage] = useState<AppLanguage>(profile.language);
@@ -148,6 +162,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleDetectTimezone = () => {
     const detected = getBrowserTimezone();
     handleTimezoneChange(detected);
+  };
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await onUploadLogo(file);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -235,8 +256,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="panel-subtitle">
               {tr(
                 lang,
-                'Customize appearance, text size, language, and timezone for daily dates and printed documents.',
-                'Personaliza la apariencia, el tamaño de letra, el idioma y la zona horaria para fechas diarias y documentos imprimibles.'
+                'Customize store branding, appearance, text size, language, and timezone.',
+                'Personaliza la marca de tu tienda, apariencia, tamaño de letra, idioma y zona horaria.'
               )}
             </div>
           </div>
@@ -249,21 +270,87 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
 
         <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          <div className="field" style={{ maxWidth: 460 }}>
-            <label htmlFor="profile-store-name">
-              {tr(lang, 'Store / Business Name (optional)', 'Nombre de la tienda o negocio (opcional)')}
-            </label>
-            <input
-              id="profile-store-name"
-              type="text"
-              maxLength={120}
-              placeholder={tr(lang, 'e.g. Abarrotes La Esperanza', 'Ej. Abarrotes La Esperanza')}
-              value={storeName}
-              onChange={(e) => {
-                setStoreName(e.target.value);
-                onPreviewChange({ storeName: e.target.value });
-              }}
-            />
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="profile-store-name">
+                {tr(lang, 'Store / Business Name (optional)', 'Nombre de la tienda o negocio (opcional)')}
+              </label>
+              <input
+                id="profile-store-name"
+                type="text"
+                maxLength={120}
+                placeholder={tr(lang, 'e.g. Abarrotes La Esperanza', 'Ej. Abarrotes La Esperanza')}
+                value={storeName}
+                onChange={(e) => {
+                  setStoreName(e.target.value);
+                  onPreviewChange({ storeName: e.target.value });
+                }}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="input-store-logo">
+                {tr(lang, 'Store Logo (optional)', 'Logotipo de la tienda (opcional)')}
+              </label>
+              <div className="logo-upload-row">
+                <div className="logo-preview-tile">
+                  {storeLogoUrl ? (
+                    <img src={storeLogoUrl} alt={storeName || 'Store logo'} />
+                  ) : (
+                    <ImagePlus size={22} color="var(--ink-muted)" />
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minWidth: 160 }}>
+                  <div className="toolbar-group">
+                    <input
+                      ref={logoInputRef}
+                      id="input-store-logo"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      style={{ display: 'none' }}
+                      onChange={handleLogoFileChange}
+                    />
+                    <button
+                      id="btn-upload-logo"
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={logoBusy}
+                      onClick={() => logoInputRef.current?.click()}
+                    >
+                      <ImagePlus size={14} />{' '}
+                      {logoBusy
+                        ? tr(lang, 'Uploading…', 'Subiendo…')
+                        : storeLogoUrl
+                          ? tr(lang, 'Change logo', 'Cambiar logo')
+                          : tr(lang, 'Upload logo', 'Subir logo')}
+                    </button>
+                    {storeLogoUrl && (
+                      <button
+                        id="btn-remove-logo"
+                        type="button"
+                        className="btn btn-danger-ghost btn-sm"
+                        disabled={logoBusy}
+                        onClick={onRemoveLogo}
+                      >
+                        <Trash2 size={14} /> {tr(lang, 'Remove', 'Quitar')}
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                    {tr(
+                      lang,
+                      'PNG, JPEG, WebP, or GIF · Max 200 KB (server-validated)',
+                      'PNG, JPEG, WebP o GIF · Máx. 200 KB (validado en servidor)'
+                    )}
+                  </div>
+                </div>
+              </div>
+              {logoError && (
+                <div role="alert" style={{ fontSize: '0.82rem', color: 'var(--crimson)', marginTop: 4 }}>
+                  {logoError}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="field">
@@ -371,7 +458,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {tr(lang, 'Daily counter sales', 'Ventas mostrador del día')}
               </span>
               <span className="mono" style={{ fontWeight: 700, color: 'var(--sage)' }}>
-                +{formatMXN(6480)}
+                +{formatMXN(6480, hideAmounts)}
               </span>
             </div>
           </div>

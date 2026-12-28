@@ -2,11 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { Download, Minus, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { getUnitLabel, tr } from '../i18n';
 import { PRODUCT_UNITS, type AppLanguage, type Contact, type Product } from '../types';
-import { formatMXN } from '../utils/format';
+import { formatMXN as rawFormatMXN } from '../utils/format';
 import { downloadCSV } from '../utils/export';
 
 interface InventoryViewProps {
   lang: AppLanguage;
+  hideAmounts: boolean;
   products: Product[];
   contacts: Contact[];
   onSaveProduct: (
@@ -19,12 +20,14 @@ interface InventoryViewProps {
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
   lang,
+  hideAmounts,
   products,
   contacts,
   onSaveProduct,
   onAdjustStock,
   onDeleteProduct,
 }) => {
+  const formatMXN = (v: number) => rawFormatMXN(v, hideAmounts);
   const [filterMode, setFilterMode] = useState<'all' | 'low'>('all');
   const [search, setSearch] = useState('');
   const [showModal, setShowModal] = useState(false);

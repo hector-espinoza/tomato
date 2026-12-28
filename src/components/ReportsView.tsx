@@ -9,11 +9,12 @@ import {
   type Product,
   type Transaction,
 } from '../types';
-import { formatMonthLabel, formatMXN, matchesMonth } from '../utils/format';
+import { formatMonthLabel, formatMXN as rawFormatMXN, matchesMonth } from '../utils/format';
 import { downloadCSV } from '../utils/export';
 
 interface ReportsViewProps {
   lang: AppLanguage;
+  hideAmounts: boolean;
   monthKey: string;
   transactions: Transaction[];
   accounts: Account[];
@@ -23,12 +24,14 @@ interface ReportsViewProps {
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
   lang,
+  hideAmounts,
   monthKey,
   transactions,
   accounts,
   products,
   payroll,
 }) => {
+  const formatMXN = (v: number) => rawFormatMXN(v, hideAmounts);
   const report = useMemo(() => {
     const periodTx = transactions.filter((t) => matchesMonth(t.date, monthKey));
     let income = 0;
