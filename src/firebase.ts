@@ -25,7 +25,7 @@ const localConfigModules = import.meta.glob<{ default: FirebaseAppletConfig }>(
 );
 const localConfig = Object.values(localConfigModules)[0]?.default;
 
-const firebaseConfig: FirebaseAppletConfig = localConfig ?? {
+const rawFirebaseConfig: FirebaseAppletConfig = localConfig ?? {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
   appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
@@ -33,6 +33,14 @@ const firebaseConfig: FirebaseAppletConfig = localConfig ?? {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
   firestoreDatabaseId: import.meta.env.VITE_FIREBASE_DATABASE_ID || 'tomato-db',
+};
+
+const firebaseConfig: FirebaseAppletConfig = {
+  ...rawFirebaseConfig,
+  authDomain:
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.cloud.run')
+      ? window.location.hostname
+      : rawFirebaseConfig.authDomain,
 };
 
 const app = initializeApp(firebaseConfig);
