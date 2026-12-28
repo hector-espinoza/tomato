@@ -5,6 +5,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   onSnapshot,
   query,
   setDoc,
@@ -240,12 +241,39 @@ export function useTomatoStore() {
       const unsubLogo = onSnapshot(
         logoRef,
         (snap) => {
-          if (snap.exists()) {
-            const data = snap.data() as { dataUrl?: unknown };
-            setStoreLogoUrl(typeof data.dataUrl === 'string' ? data.dataUrl : null);
-          } else {
+          if (!snap.exists()) {
             setStoreLogoUrl(null);
+            return;
           }
+          const data = snap.data() as {
+            dataUrl?: unknown;
+            chunkCount?: unknown;
+            mimeType?: unknown;
+          };
+          if (typeof data.dataUrl === 'string' && data.dataUrl.length > 0) {
+            setStoreLogoUrl(data.dataUrl);
+            return;
+          }
+          if (
+            typeof data.chunkCount === 'number' &&
+            data.chunkCount > 0 &&
+            typeof data.mimeType === 'string'
+          ) {
+            void getDocs(collection(db, 'store_logos', uid, 'chunks'))
+              .then((chunkSnap) => {
+                const ordered = chunkSnap.docs
+                  .map((d) => d.data() as { index?: number; data?: string })
+                  .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+                  .map((c) => c.data || '')
+                  .join('');
+                setStoreLogoUrl(ordered ? `data:${data.mimeType};base64,${ordered}` : null);
+              })
+              .catch((err) => {
+                handleFirestoreError(err, OperationType.LIST, `store_logos/${uid}/chunks`);
+              });
+            return;
+          }
+          setStoreLogoUrl(null);
         },
         (err) => {
           handleFirestoreError(err, OperationType.GET, `store_logos/${uid}`);
@@ -1135,7 +1163,7 @@ export function useTomatoStore() {
     async (file: File): Promise<boolean> => {
       setLogoError(null);
       const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-      const maxBytes = 200 * 1024;
+      const maxBytes = 1024 * 1024;
       if (!allowedTypes.has(file.type)) {
         setLogoError(
           tr(
@@ -1150,8 +1178,8 @@ export function useTomatoStore() {
         setLogoError(
           tr(
             lang,
-            'Image must be between 1 byte and 200 KB.',
-            'La imagen debe pesar máximo 200 KB.'
+            'Image must be between 1 byte and 1 MB.',
+            'La imagen debe pesar máximo 1 MB.'
           )
         );
         return false;

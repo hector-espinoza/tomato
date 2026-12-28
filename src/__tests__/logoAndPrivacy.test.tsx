@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { MAX_LOGO_BYTES, validateStoreLogoBuffer } from '../../server/logoValidator.js';
+import {
+  LOGO_CHUNK_CHARS,
+  MAX_LOGO_BYTES,
+  validateStoreLogoBuffer,
+} from '../../server/logoValidator.js';
 import { MASKED_AMOUNT } from '../utils/format';
 import App from '../App';
 
@@ -19,6 +23,7 @@ vi.mock('firebase/firestore', () => ({
   getFirestore: vi.fn(() => ({})),
   collection: vi.fn(),
   doc: vi.fn(),
+  getDocs: vi.fn(),
   query: vi.fn(),
   where: vi.fn(),
   onSnapshot: vi.fn(() => () => {}),
@@ -33,11 +38,22 @@ vi.mock('firebase/app', () => ({
   initializeApp: vi.fn(() => ({})),
 }));
 
-describe('Server-side store logo validator', () => {
-  it('accepts valid PNG, JPEG, WebP, and GIF buffers within the 200 KB limit', () => {
-    const pngBuf = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-    ]);
+function makePngBuffer(sizeBytes: number): Buffer {
+  const buf = Buffer.alloc(sizeBytes, 0x42);
+  buf[0] = 0x89;
+  buf[1] = 0x50;
+  buf[2] = 0x4e;
+  buf[3] = 0x47;
+  buf[4] = 0x0d;
+  buf[5] = 0x0a;
+  buf[6] = 0x1a;
+  buf[7] = 0x0a;
+  return buf;
+}
+
+describe('Server-side store logo validator (1 MB limit + chunking)', () => {
+  it('accepts valid PNG, JPEG, WebP, and GIF buffers within the 1 MB limit', () => {
+    const pngBuf = makePngBuffer(24);
     const jpegBuf = Buffer.from([
       0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
     ]);
@@ -48,6 +64,7 @@ describe('Server-side store logo validator', () => {
     expect(rPng).toMatchObject({ ok: true, mimeType: 'image/png' });
     if (rPng.ok) {
       expect(rPng.dataUrl).toMatch(/^data:image\/png;base64,/);
+      expect(rPng.chunks.length).toBe(1);
     }
 
     expect(validateStoreLogoBuffer(jpegBuf, 'image/jpeg')).toMatchObject({
@@ -64,21 +81,28 @@ describe('Server-side store logo validator', () => {
     });
   });
 
-  it('rejects empty payloads (400) and files larger than 200 KB (413)', () => {
+  it('accepts a 900 KB PNG and splits base64 into Firestore-safe chunks that reassemble identically', () => {
+    const largeValidPng = makePngBuffer(900 * 1024);
+    const res = validateStoreLogoBuffer(largeValidPng, 'image/png');
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.sizeBytes).toBe(900 * 1024);
+      expect(res.chunks.length).toBe(2);
+      for (const chunk of res.chunks) {
+        expect(chunk.length).toBeLessThanOrEqual(LOGO_CHUNK_CHARS);
+      }
+      expect(res.chunks.join('')).toBe(res.base64);
+    }
+  });
+
+  it('rejects empty payloads (400) and files larger than 1 MB (413)', () => {
+    expect(MAX_LOGO_BYTES).toBe(1024 * 1024);
     expect(validateStoreLogoBuffer(Buffer.alloc(0), 'image/png')).toMatchObject({
       ok: false,
       status: 400,
     });
 
-    const oversized = Buffer.alloc(MAX_LOGO_BYTES + 1, 0);
-    oversized[0] = 0x89;
-    oversized[1] = 0x50;
-    oversized[2] = 0x4e;
-    oversized[3] = 0x47;
-    oversized[4] = 0x0d;
-    oversized[5] = 0x0a;
-    oversized[6] = 0x1a;
-    oversized[7] = 0x0a;
+    const oversized = makePngBuffer(MAX_LOGO_BYTES + 1);
     expect(validateStoreLogoBuffer(oversized, 'image/png')).toMatchObject({
       ok: false,
       status: 413,
@@ -93,9 +117,7 @@ describe('Server-side store logo validator', () => {
     const fakePng = Buffer.from('<!doctype html><html><body>not a png</body></html>');
     expect(validateStoreLogoBuffer(fakePng, 'image/png')).toMatchObject({ ok: false, status: 415 });
 
-    const pngBytesAsJpeg = Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-    ]);
+    const pngBytesAsJpeg = makePngBuffer(24);
     expect(validateStoreLogoBuffer(pngBytesAsJpeg, 'image/jpeg')).toMatchObject({
       ok: false,
       status: 415,
@@ -115,47 +137,41 @@ describe('Hide/show sensitive money values toggle and logo upload validation UI'
     expect(toggleBtn).not.toBeNull();
     expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
 
-    // Amounts visible initially on Overview
     expect(container.textContent).toContain('$');
     expect(container.textContent).not.toContain(MASKED_AMOUNT);
 
-    // Toggle hide ON
     fireEvent.click(toggleBtn);
     expect(toggleBtn.getAttribute('aria-pressed')).toBe('true');
     expect(container.textContent).toContain(MASKED_AMOUNT);
     expect(container.querySelectorAll('.kpi-value')[0].textContent).toBe(MASKED_AMOUNT);
 
-    // Navigate to Cash Flow and Reports: amounts stay masked
     fireEvent.click(container.querySelector('#nav-caja')!);
     expect(container.querySelectorAll('.kpi-value')[0].textContent).toBe(MASKED_AMOUNT);
 
     fireEvent.click(container.querySelector('#nav-reportes')!);
     expect(container.querySelectorAll('.kpi-value')[0].textContent).toBe(MASKED_AMOUNT);
 
-    // Toggle hide OFF -> amounts visible again
     fireEvent.click(toggleBtn);
     expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
     expect(container.querySelectorAll('.kpi-value')[0].textContent).toContain('$');
     expect(container.querySelectorAll('.kpi-value')[0].textContent).not.toBe(MASKED_AMOUNT);
   });
 
-  it('shows inline validation error in Profile when selecting an invalid or oversized logo file', () => {
+  it('shows inline validation error in Profile when selecting an invalid or >1 MB logo file', () => {
     const { container } = render(<App />);
 
     fireEvent.click(container.querySelector('#nav-perfil')!);
     const fileInput = container.querySelector('#input-store-logo') as HTMLInputElement;
     expect(fileInput).not.toBeNull();
 
-    // Non-image file rejected
     const badFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
     fireEvent.change(fileInput, { target: { files: [badFile] } });
     expect(screen.getByRole('alert').textContent).toMatch(/PNG, JPEG, WebP, or GIF/i);
 
-    // Oversized PNG (> 200 KB) rejected
     const bigPng = new File([new Uint8Array(MAX_LOGO_BYTES + 10)], 'huge.png', {
       type: 'image/png',
     });
     fireEvent.change(fileInput, { target: { files: [bigPng] } });
-    expect(screen.getByRole('alert').textContent).toMatch(/200 KB/i);
+    expect(screen.getByRole('alert').textContent).toMatch(/1 MB/i);
   });
 });

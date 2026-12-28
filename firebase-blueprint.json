@@ -17,16 +17,28 @@
     },
     "StoreLogo": {
       "title": "Store Logo Image",
-      "description": "Server-validated store logo image stored per owner (max 200 KB raw PNG/JPEG/WebP/GIF)",
+      "description": "Server-validated store logo image stored per owner (max 1 MB raw PNG/JPEG/WebP/GIF; chunked when >525 KB raw)",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "description": "Owner UID", "maxLength": 128 },
         "mimeType": { "type": "string", "description": "Verified image MIME type", "pattern": "^image/(png|jpeg|webp|gif)$" },
-        "sizeBytes": { "type": "number", "description": "Validated raw byte size (<= 204800)" },
-        "dataUrl": { "type": "string", "description": "Base64 data URL", "maxLength": 280000 },
+        "sizeBytes": { "type": "number", "description": "Validated raw byte size (<= 1048576)" },
+        "dataUrl": { "type": "string", "description": "Inline base64 data URL when unchunked", "maxLength": 750000 },
+        "chunkCount": { "type": "number", "description": "Number of base64 chunks in /chunks subcollection (0 when inline)" },
         "updatedAt": { "type": "string", "description": "ISO timestamp", "maxLength": 40 }
       },
-      "required": ["ownerId", "mimeType", "sizeBytes", "dataUrl", "updatedAt"]
+      "required": ["ownerId", "mimeType", "sizeBytes", "updatedAt"]
+    },
+    "StoreLogoChunk": {
+      "title": "Store Logo Base64 Chunk",
+      "description": "Server-written chunk of a validated store logo image",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Owner UID", "maxLength": 128 },
+        "index": { "type": "number", "description": "Zero-based chunk order" },
+        "data": { "type": "string", "description": "Base64 slice (<= 700000 chars)", "maxLength": 700000 }
+      },
+      "required": ["ownerId", "index", "data"]
     },
     "Transaction": {
       "title": "Cash Flow Transaction",
@@ -175,7 +187,11 @@
     },
     "/store_logos/{userId}": {
       "schema": "StoreLogo",
-      "description": "Server-validated store logo image per owner (read-only from client)"
+      "description": "Server-validated store logo metadata/inline image per owner (read-only from client)"
+    },
+    "/store_logos/{userId}/chunks/{chunkId}": {
+      "schema": "StoreLogoChunk",
+      "description": "Server-written base64 chunks for store logos larger than ~525 KB raw (read-only from client)"
     },
     "/transactions/{transactionId}": {
       "schema": "Transaction",

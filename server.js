@@ -108,7 +108,7 @@ app.post(
       if (err) {
         if (err.type === 'entity.too.large' || err.status === 413) {
           return res.status(413).json({
-            error: `Image exceeds maximum size of ${Math.round(MAX_LOGO_BYTES / 1024)} KB.`,
+            error: 'Image exceeds maximum size of 1 MB.',
           });
         }
         return res.status(400).json({ error: 'Invalid upload payload.' });
@@ -126,17 +126,49 @@ app.post(
     }
 
     const updatedAt = new Date().toISOString();
-    const record = {
-      ownerId: uid,
-      mimeType: validation.mimeType,
-      sizeBytes: validation.sizeBytes,
-      dataUrl: validation.dataUrl,
-      updatedAt,
-    };
+    const logoDocRef = adminDb.collection('store_logos').doc(uid);
+    const chunksColRef = logoDocRef.collection('chunks');
 
     try {
-      await adminDb.collection('store_logos').doc(uid).set(record);
-      return res.json(record);
+      const existingChunks = await chunksColRef.get();
+      const batch = adminDb.batch();
+      existingChunks.forEach((chunkDoc) => batch.delete(chunkDoc.ref));
+
+      if (validation.chunks.length <= 1) {
+        batch.set(logoDocRef, {
+          ownerId: uid,
+          mimeType: validation.mimeType,
+          sizeBytes: validation.sizeBytes,
+          dataUrl: validation.dataUrl,
+          chunkCount: 0,
+          updatedAt,
+        });
+      } else {
+        batch.set(logoDocRef, {
+          ownerId: uid,
+          mimeType: validation.mimeType,
+          sizeBytes: validation.sizeBytes,
+          chunkCount: validation.chunks.length,
+          updatedAt,
+        });
+        validation.chunks.forEach((chunkData, index) => {
+          batch.set(chunksColRef.doc(String(index)), {
+            ownerId: uid,
+            index,
+            data: chunkData,
+          });
+        });
+      }
+
+      await batch.commit();
+      return res.json({
+        ownerId: uid,
+        mimeType: validation.mimeType,
+        sizeBytes: validation.sizeBytes,
+        dataUrl: validation.dataUrl,
+        chunkCount: validation.chunks.length <= 1 ? 0 : validation.chunks.length,
+        updatedAt,
+      });
     } catch (err) {
       console.error('Failed to persist store logo:', err);
       return res.status(500).json({ error: 'Failed to save store logo. Please try again.' });
@@ -148,7 +180,12 @@ app.delete('/api/profile/logo', async (req, res) => {
   const uid = await requireVerifiedUid(req, res);
   if (!uid) return;
   try {
-    await adminDb.collection('store_logos').doc(uid).delete();
+    const logoDocRef = adminDb.collection('store_logos').doc(uid);
+    const existingChunks = await logoDocRef.collection('chunks').get();
+    const batch = adminDb.batch();
+    existingChunks.forEach((chunkDoc) => batch.delete(chunkDoc.ref));
+    batch.delete(logoDocRef);
+    await batch.commit();
     return res.json({ deleted: true });
   } catch (err) {
     console.error('Failed to delete store logo:', err);

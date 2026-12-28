@@ -1,4 +1,5 @@
-export const MAX_LOGO_BYTES = 200 * 1024; // 200 KB max raw image size
+export const MAX_LOGO_BYTES = 1024 * 1024; // 1 MB max raw image size
+export const LOGO_CHUNK_CHARS = 700_000; // Keeps each Firestore doc well under the 1 MiB hard limit
 
 export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/png',
@@ -6,6 +7,18 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/webp',
   'image/gif',
 ]);
+
+/**
+ * Splits a base64 string into fixed-size chunks safely below Firestore's 1 MiB document limit.
+ */
+export function splitBase64Chunks(base64Str, chunkSize = LOGO_CHUNK_CHARS) {
+  if (!base64Str) return [];
+  const chunks = [];
+  for (let i = 0; i < base64Str.length; i += chunkSize) {
+    chunks.push(base64Str.slice(i, i + chunkSize));
+  }
+  return chunks;
+}
 
 /**
  * Inspects leading magic bytes of a binary buffer to detect real image format.
@@ -66,7 +79,7 @@ export function detectImageMimeFromBytes(buf) {
 
 /**
  * Validates raw uploaded image bytes on the server.
- * Returns { ok: true, mimeType, sizeBytes, dataUrl } or { ok: false, status, error }.
+ * Returns { ok: true, mimeType, sizeBytes, base64, dataUrl, chunks } or { ok: false, status, error }.
  */
 export function validateStoreLogoBuffer(buf, declaredContentType = '') {
   if (!Buffer.isBuffer(buf) || buf.length === 0) {
@@ -77,7 +90,7 @@ export function validateStoreLogoBuffer(buf, declaredContentType = '') {
     return {
       ok: false,
       status: 413,
-      error: `Image exceeds maximum size of ${Math.round(MAX_LOGO_BYTES / 1024)} KB.`,
+      error: 'Image exceeds maximum size of 1 MB.',
     };
   }
 
@@ -116,11 +129,15 @@ export function validateStoreLogoBuffer(buf, declaredContentType = '') {
     };
   }
 
-  const dataUrl = `data:${detectedMime};base64,${buf.toString('base64')}`;
+  const base64 = buf.toString('base64');
+  const dataUrl = `data:${detectedMime};base64,${base64}`;
+  const chunks = splitBase64Chunks(base64);
   return {
     ok: true,
     mimeType: detectedMime,
     sizeBytes: buf.length,
+    base64,
     dataUrl,
+    chunks,
   };
 }

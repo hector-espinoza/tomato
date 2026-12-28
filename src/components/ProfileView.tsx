@@ -339,8 +339,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
                     {tr(
                       lang,
-                      'PNG, JPEG, WebP, or GIF · Max 200 KB (server-validated)',
-                      'PNG, JPEG, WebP o GIF · Máx. 200 KB (validado en servidor)'
+                      'PNG, JPEG, WebP, or GIF · Max 1 MB (server-validated)',
+                      'PNG, JPEG, WebP o GIF · Máx. 1 MB (validado en servidor)'
                     )}
                   </div>
                 </div>
