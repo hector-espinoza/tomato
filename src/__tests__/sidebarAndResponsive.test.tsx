@@ -4,16 +4,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import App from '../App';
 
-vi.mock('firebase/auth', () => ({
-  getAuth: vi.fn(() => ({ currentUser: null })),
-  GoogleAuthProvider: vi.fn(),
-  onAuthStateChanged: vi.fn((_auth: unknown, cb: (user: null) => void) => {
-    cb(null);
-    return () => {};
-  }),
-  signInWithPopup: vi.fn(),
-  signOut: vi.fn(),
-}));
+vi.mock('firebase/auth', () => {
+  const mockUser = { uid: 'test-owner', displayName: 'Test Owner', email: 'owner@example.com' };
+  return {
+    getAuth: vi.fn(() => ({ currentUser: mockUser })),
+    GoogleAuthProvider: vi.fn(),
+    onAuthStateChanged: vi.fn((_auth: unknown, cb: (user: typeof mockUser) => void) => {
+      cb(mockUser);
+      return () => {};
+    }),
+    signInWithPopup: vi.fn(),
+    signOut: vi.fn(),
+  };
+});
 
 vi.mock('firebase/firestore', () => ({
   getFirestore: vi.fn(() => ({})),

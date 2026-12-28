@@ -4,31 +4,61 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import App from '../App';
 
-vi.mock('firebase/auth', () => ({
-  getAuth: vi.fn(() => ({ currentUser: null })),
-  GoogleAuthProvider: vi.fn(),
-  onAuthStateChanged: vi.fn((_auth: unknown, cb: (user: null) => void) => {
-    cb(null);
-    return () => {};
-  }),
-  signInWithPopup: vi.fn(),
-  signOut: vi.fn(),
-}));
+vi.mock('firebase/auth', () => {
+  const mockUser = { uid: 'test-owner', displayName: 'Test Owner', email: 'owner@example.com' };
+  return {
+    getAuth: vi.fn(() => ({ currentUser: mockUser })),
+    GoogleAuthProvider: vi.fn(),
+    onAuthStateChanged: vi.fn((_auth: unknown, cb: (user: typeof mockUser) => void) => {
+      cb(mockUser);
+      return () => {};
+    }),
+    signInWithPopup: vi.fn(),
+    signOut: vi.fn(),
+  };
+});
 
-vi.mock('firebase/firestore', () => ({
-  getFirestore: vi.fn(() => ({})),
-  collection: vi.fn(),
-  doc: vi.fn(),
-  getDocs: vi.fn(),
-  query: vi.fn(),
-  where: vi.fn(),
-  onSnapshot: vi.fn(() => () => {}),
-  addDoc: vi.fn(),
-  setDoc: vi.fn(),
-  updateDoc: vi.fn(),
-  deleteDoc: vi.fn(),
-  writeBatch: vi.fn(),
-}));
+vi.mock('firebase/firestore', () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const sampleDate = `${y}-${m}-10`;
+  return {
+    getFirestore: vi.fn(() => ({})),
+    collection: vi.fn((_db: unknown, name: string) => ({ _col: name })),
+    doc: vi.fn((_db: unknown, name: string, id: string) => ({ _col: name, _id: id })),
+    getDocs: vi.fn(),
+    query: vi.fn((colRef: unknown) => colRef),
+    where: vi.fn(),
+    onSnapshot: vi.fn((ref: { _col?: string } | undefined, cb: (snap: unknown) => void) => {
+      if (ref?._col === 'transactions') {
+        cb({
+          docs: [
+            {
+              id: 'tx-1',
+              data: () => ({
+                ownerId: 'test-owner',
+                type: 'income',
+                date: sampleDate,
+                amount: 1250,
+                category: 'Ventas mostrador',
+                paymentMethod: 'efectivo',
+                description: 'Daily counter sales',
+                createdAt: `${sampleDate}T12:00:00.000Z`,
+              }),
+            },
+          ],
+        });
+      }
+      return () => {};
+    }),
+    addDoc: vi.fn(),
+    setDoc: vi.fn(),
+    updateDoc: vi.fn(),
+    deleteDoc: vi.fn(),
+    writeBatch: vi.fn(),
+  };
+});
 
 vi.mock('firebase/app', () => ({
   initializeApp: vi.fn(() => ({})),

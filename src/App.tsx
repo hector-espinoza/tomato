@@ -41,6 +41,7 @@ import { PayrollView } from './components/PayrollView';
 import { ReportsView } from './components/ReportsView';
 import { ProfileView } from './components/ProfileView';
 import { TransactionModal } from './components/TransactionModal';
+import { LoginWallView } from './components/LoginWallView';
 
 const NAV_ITEMS: Array<{
   id: NavSection;
@@ -176,6 +177,28 @@ export function App() {
   };
 
   const brandDisplayName = store.profile.storeName?.trim() || 'Tomato';
+
+  if (!store.authReady) {
+    return (
+      <div className="auth-loading-shell" role="status">
+        {tr(lang, 'Checking session…', 'Verificando sesión…')}
+      </div>
+    );
+  }
+
+  if (!store.user) {
+    return (
+      <LoginWallView
+        lang={lang}
+        authBusy={store.authBusy}
+        authNotice={store.authNotice}
+        embedded={embedded}
+        standaloneUrl={standaloneUrl}
+        onLanguageChange={(nextLang) => store.setPreviewPreferences({ language: nextLang })}
+        onSignIn={store.handleSignIn}
+      />
+    );
+  }
 
   return (
     <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
