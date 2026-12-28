@@ -395,12 +395,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <label htmlFor="profile-timezone" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Clock size={14} /> {tr(lang, 'Timezone', 'Zona horaria')}
               </label>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <select
                   id="profile-timezone"
                   value={timezone}
                   onChange={(e) => handleTimezoneChange(e.target.value)}
-                  style={{ flex: 1 }}
+                  style={{ flex: '1 1 200px', minWidth: 0 }}
                 >
                   {timezoneOptions.map((tz) => (
                     <option key={tz.value} value={tz.value}>

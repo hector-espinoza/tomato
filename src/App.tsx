@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -11,6 +11,8 @@ import {
   LogOut,
   Menu,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Settings,
   Users,
@@ -119,10 +121,20 @@ export function App() {
   const [section, setSection] = useState<NavSection>('resumen');
   const [monthKey, setMonthKey] = useState<string>(() => currentMonthKey(timezone));
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txDefaultType, setTxDefaultType] = useState<TransactionType>('income');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sidebarOpen]);
 
   const badges = useMemo(() => {
     const overdueAccounts = store.accounts.filter((a) =>
@@ -156,7 +168,7 @@ export function App() {
   const brandDisplayName = store.profile.storeName?.trim() || 'Tomato';
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <div
         className={`sidebar-overlay ${sidebarOpen ? 'open' : ''}`}
         onClick={() => setSidebarOpen(false)}
@@ -192,8 +204,20 @@ export function App() {
             </span>
           </div>
           <button
-            className="btn btn-ghost btn-icon mobile-menu-btn"
-            style={{ marginLeft: 'auto' }}
+            id="btn-sidebar-collapse"
+            type="button"
+            className="sidebar-toggle-btn desktop-only"
+            title={tr(lang, 'Collapse menu', 'Ocultar menú')}
+            aria-label={tr(lang, 'Collapse menu', 'Ocultar menú')}
+            onClick={() => setSidebarCollapsed(true)}
+          >
+            <PanelLeftClose size={18} />
+          </button>
+          <button
+            id="btn-mobile-close"
+            type="button"
+            className="sidebar-toggle-btn mobile-only"
+            title={tr(lang, 'Close menu', 'Cerrar menú')}
             aria-label={tr(lang, 'Close menu', 'Cerrar menú')}
             onClick={() => setSidebarOpen(false)}
           >
@@ -277,9 +301,24 @@ export function App() {
       <div className="main-area">
         <header className="topbar">
           <div className="topbar-left">
+            {sidebarCollapsed && (
+              <button
+                id="btn-sidebar-expand"
+                type="button"
+                className="topbar-toggle-btn desktop-only"
+                title={tr(lang, 'Expand menu', 'Mostrar menú')}
+                aria-label={tr(lang, 'Expand menu', 'Mostrar menú')}
+                onClick={() => setSidebarCollapsed(false)}
+              >
+                <PanelLeftOpen size={19} />
+              </button>
+            )}
             <button
-              className="mobile-menu-btn"
+              id="btn-mobile-menu"
+              type="button"
+              className="topbar-toggle-btn mobile-only"
               aria-label={tr(lang, 'Open menu', 'Abrir menú')}
+              aria-expanded={sidebarOpen}
               onClick={() => setSidebarOpen(true)}
             >
               <Menu size={19} />
