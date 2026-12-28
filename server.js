@@ -78,10 +78,31 @@ const CSP_DIRECTIVES = [
   "frame-ancestors 'self'",
 ].join('; ');
 
-app.use((_req, res, next) => {
-  res.setHeader('Content-Security-Policy', CSP_DIRECTIVES);
+const safeProjectId = /^[a-z0-9-]+$/i.test(runtimeConfig.projectId)
+  ? runtimeConfig.projectId
+  : '';
+const firebaseAuthUpstreamOrigin = safeProjectId
+  ? `https://${safeProjectId}.firebaseapp.com`
+  : '';
+
+const STRIPPED_PROXY_HEADERS = new Set([
+  'connection',
+  'content-encoding',
+  'content-length',
+  'keep-alive',
+  'set-cookie',
+  'strict-transport-security',
+  'transfer-encoding',
+]);
+
+app.use((req, res, next) => {
+  const isFirebaseAuthProxy =
+    req.path.startsWith('/__/auth/') || req.path === '/__/firebase/init.json';
+  if (!isFirebaseAuthProxy) {
+    res.setHeader('Content-Security-Policy', CSP_DIRECTIVES);
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   // Required so Firebase Auth signInWithPopup can communicate with the OAuth popup
@@ -91,6 +112,77 @@ app.use((_req, res, next) => {
   }
   next();
 });
+
+const authProxyBodyParser = express.raw({ type: '*/*', limit: '64kb' });
+
+async function proxyFirebaseAuth(req, res) {
+  if (!firebaseAuthUpstreamOrigin) {
+    return res.status(503).send('Auth proxy is not configured.');
+  }
+  if (!['GET', 'HEAD', 'POST'].includes(req.method)) {
+    return res.status(405).send('Method not allowed.');
+  }
+
+  let targetUrl;
+  try {
+    targetUrl = new URL(req.originalUrl, firebaseAuthUpstreamOrigin);
+  } catch {
+    return res.status(400).send('Invalid auth proxy path.');
+  }
+
+  if (
+    targetUrl.origin !== firebaseAuthUpstreamOrigin ||
+    (!targetUrl.pathname.startsWith('/__/auth/') &&
+      targetUrl.pathname !== '/__/firebase/init.json')
+  ) {
+    return res.status(400).send('Invalid auth proxy path.');
+  }
+
+  const forwardHeaders = new Headers();
+  for (const name of ['accept', 'accept-language', 'content-type', 'cookie', 'referer', 'user-agent']) {
+    const val = req.headers[name];
+    if (typeof val === 'string' && val.length > 0) {
+      forwardHeaders.set(name, val);
+    }
+  }
+
+  const fetchInit = {
+    method: req.method,
+    headers: forwardHeaders,
+    redirect: 'manual',
+  };
+  if (req.method === 'POST' && Buffer.isBuffer(req.body) && req.body.length > 0) {
+    fetchInit.body = req.body;
+  }
+
+  try {
+    const upstreamRes = await fetch(targetUrl, fetchInit);
+    res.status(upstreamRes.status);
+    upstreamRes.headers.forEach((value, key) => {
+      if (!STRIPPED_PROXY_HEADERS.has(key.toLowerCase())) {
+        res.setHeader(key, value);
+      }
+    });
+    const setCookies =
+      typeof upstreamRes.headers.getSetCookie === 'function'
+        ? upstreamRes.headers.getSetCookie()
+        : [];
+    if (setCookies.length > 0) {
+      res.setHeader('Set-Cookie', setCookies);
+    }
+    if (req.method === 'HEAD') {
+      return res.end();
+    }
+    const bodyBuf = Buffer.from(await upstreamRes.arrayBuffer());
+    return res.send(bodyBuf);
+  } catch (err) {
+    console.error('Firebase Auth proxy error:', err);
+    return res.status(502).send('Failed to reach authentication upstream.');
+  }
+}
+
+app.use('/__/auth', authProxyBodyParser, proxyFirebaseAuth);
+app.get('/__/firebase/init.json', proxyFirebaseAuth);
 
 app.use('/api', (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
