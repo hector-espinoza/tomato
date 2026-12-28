@@ -92,6 +92,11 @@ app.use((_req, res, next) => {
   next();
 });
 
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'tomato' });
 });
@@ -101,8 +106,16 @@ const rawLogoParser = express.raw({
   limit: MAX_LOGO_BYTES + 1,
 });
 
+async function requireAuthMiddleware(req, res, next) {
+  const uid = await requireVerifiedUid(req, res);
+  if (!uid) return;
+  res.locals.uid = uid;
+  return next();
+}
+
 app.post(
   '/api/profile/logo',
+  requireAuthMiddleware,
   (req, res, next) => {
     rawLogoParser(req, res, (err) => {
       if (err) {
@@ -117,8 +130,7 @@ app.post(
     });
   },
   async (req, res) => {
-    const uid = await requireVerifiedUid(req, res);
-    if (!uid) return;
+    const uid = res.locals.uid;
 
     const validation = validateStoreLogoBuffer(req.body, req.headers['content-type']);
     if (!validation.ok) {
@@ -176,9 +188,8 @@ app.post(
   }
 );
 
-app.delete('/api/profile/logo', async (req, res) => {
-  const uid = await requireVerifiedUid(req, res);
-  if (!uid) return;
+app.delete('/api/profile/logo', requireAuthMiddleware, async (_req, res) => {
+  const uid = res.locals.uid;
   try {
     const logoDocRef = adminDb.collection('store_logos').doc(uid);
     const existingChunks = await logoDocRef.collection('chunks').get();
@@ -191,6 +202,10 @@ app.delete('/api/profile/logo', async (req, res) => {
     console.error('Failed to delete store logo:', err);
     return res.status(500).json({ error: 'Failed to remove store logo.' });
   }
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Not found' });
 });
 
 // Cache hashed Vite assets aggressively, but never cache index.html so deploys appear immediately

@@ -6,6 +6,7 @@ import {
   Clock,
   Package,
   Plus,
+  Settings,
   Sparkles,
   Wallet,
 } from 'lucide-react';
@@ -35,6 +36,8 @@ interface OverviewViewProps {
   timezone: string;
   hideAmounts: boolean;
   monthKey: string;
+  storeName?: string;
+  storeLogoUrl?: string | null;
   transactions: Transaction[];
   accounts: Account[];
   products: Product[];
@@ -52,6 +55,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   timezone,
   hideAmounts,
   monthKey,
+  storeName,
+  storeLogoUrl,
   transactions,
   accounts,
   products,
@@ -65,6 +70,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 }) => {
   const formatMXN = (v: number) => rawFormatMXN(v, hideAmounts);
   const formatMXNCompact = (v: number) => rawFormatMXNCompact(v, hideAmounts);
+  const displayStoreName = storeName?.trim() || 'Tomato';
   const monthTransactions = useMemo(
     () => transactions.filter((t) => matchesMonth(t.date, monthKey)),
     [transactions, monthKey]
@@ -139,6 +145,37 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   return (
     <>
+      {storeLogoUrl && (
+        <section
+          className="store-brand-card"
+          data-testid="overview-store-brand-card"
+          aria-label={tr(lang, 'Store identity', 'Identidad de la tienda')}
+        >
+          <div className="store-brand-logo-frame">
+            <img
+              src={storeLogoUrl}
+              alt={displayStoreName}
+              className="store-brand-logo-img"
+            />
+          </div>
+          <div className="store-brand-info">
+            <h2 className="store-brand-name">{displayStoreName}</h2>
+            <div className="store-brand-meta">
+              <span>{tr(lang, 'Finance & Admin · MXN', 'Finanzas y admón · MXN')}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatMonthLabel(monthKey, lang)}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm store-brand-edit-btn"
+            onClick={() => onNavigate('perfil')}
+          >
+            <Settings size={14} /> {tr(lang, 'Brand settings', 'Personalizar')}
+          </button>
+        </section>
+      )}
+
       {!isDemoMode && !hasAnyRealData && (
         <div className="banner">
           <div className="banner-copy">

@@ -188,55 +188,65 @@ export function App() {
         className={`sidebar ${sidebarOpen ? 'open' : ''}`}
         aria-label={tr(lang, 'Main navigation', 'Navegación principal')}
       >
-        <div className="brand">
-          <div className={`brand-mark ${store.storeLogoUrl ? 'has-logo' : ''}`} aria-hidden={!store.storeLogoUrl}>
-            {store.storeLogoUrl ? (
-              <img src={store.storeLogoUrl} alt={brandDisplayName} className="brand-logo-img" />
-            ) : (
-              <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
-                <circle cx="32" cy="37" r="21" fill="#FFFDF9" fillOpacity="0.95" />
-                <circle cx="32" cy="37" r="17" fill="#C83E2B" />
-                <path
-                  d="M32 10c-2 6-8 7-13 6 4 4 9 5 13 3 4 2 9 1 13-3-5 1-11 0-13-6z"
-                  fill="#1E7A56"
-                />
-                <path
-                  d="M32 8v8"
-                  stroke="#1E7A56"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                />
-              </svg>
+        <div className={`brand ${store.storeLogoUrl ? 'brand-with-logo' : ''}`}>
+          <div className="brand-top-row">
+            {!store.storeLogoUrl && (
+              <div className="brand-mark" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
+                  <circle cx="32" cy="37" r="21" fill="#FFFDF9" fillOpacity="0.95" />
+                  <circle cx="32" cy="37" r="17" fill="#C83E2B" />
+                  <path
+                    d="M32 10c-2 6-8 7-13 6 4 4 9 5 13 3 4 2 9 1 13-3-5 1-11 0-13-6z"
+                    fill="#1E7A56"
+                  />
+                  <path
+                    d="M32 8v8"
+                    stroke="#1E7A56"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </div>
             )}
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div className="brand-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {brandDisplayName}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="brand-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {brandDisplayName}
+              </div>
+              <span className="brand-subtitle">
+                {tr(lang, 'Finance & Admin · MXN', 'Finanzas y admón · MXN')}
+              </span>
             </div>
-            <span className="brand-subtitle">
-              {tr(lang, 'Finance & Admin · MXN', 'Finanzas y admón · MXN')}
-            </span>
+            <button
+              id="btn-sidebar-collapse"
+              type="button"
+              className="sidebar-toggle-btn desktop-only"
+              title={tr(lang, 'Collapse menu', 'Ocultar menú')}
+              aria-label={tr(lang, 'Collapse menu', 'Ocultar menú')}
+              onClick={() => setSidebarCollapsed(true)}
+            >
+              <PanelLeftClose size={18} />
+            </button>
+            <button
+              id="btn-mobile-close"
+              type="button"
+              className="sidebar-toggle-btn mobile-only"
+              title={tr(lang, 'Close menu', 'Cerrar menú')}
+              aria-label={tr(lang, 'Close menu', 'Cerrar menú')}
+              onClick={handleCloseMobileOrCollapse}
+            >
+              <X size={18} />
+            </button>
           </div>
-          <button
-            id="btn-sidebar-collapse"
-            type="button"
-            className="sidebar-toggle-btn desktop-only"
-            title={tr(lang, 'Collapse menu', 'Ocultar menú')}
-            aria-label={tr(lang, 'Collapse menu', 'Ocultar menú')}
-            onClick={() => setSidebarCollapsed(true)}
-          >
-            <PanelLeftClose size={18} />
-          </button>
-          <button
-            id="btn-mobile-close"
-            type="button"
-            className="sidebar-toggle-btn mobile-only"
-            title={tr(lang, 'Close menu', 'Cerrar menú')}
-            aria-label={tr(lang, 'Close menu', 'Cerrar menú')}
-            onClick={handleCloseMobileOrCollapse}
-          >
-            <X size={18} />
-          </button>
+          {store.storeLogoUrl && (
+            <button
+              type="button"
+              className="sidebar-logo-banner"
+              onClick={() => handleNavClick('resumen')}
+              title={brandDisplayName}
+            >
+              <img src={store.storeLogoUrl} alt={brandDisplayName} className="sidebar-logo-img" />
+            </button>
+          )}
         </div>
 
         <nav className="nav-list">
@@ -486,6 +496,8 @@ export function App() {
               timezone={timezone}
               hideAmounts={hideAmounts}
               monthKey={monthKey}
+              storeName={store.profile.storeName}
+              storeLogoUrl={store.storeLogoUrl}
               transactions={store.transactions}
               accounts={store.accounts}
               products={store.products}

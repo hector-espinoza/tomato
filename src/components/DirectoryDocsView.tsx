@@ -873,7 +873,14 @@ export const DirectoryDocsView: React.FC<DirectoryDocsViewProps> = ({
                       <img
                         src={storeLogoUrl}
                         alt={storeName?.trim() || 'Tomato'}
-                        style={{ width: 44, height: 44, borderRadius: 8, objectFit: 'cover' }}
+                        style={{
+                          maxWidth: 160,
+                          maxHeight: 64,
+                          width: 'auto',
+                          height: 'auto',
+                          borderRadius: 8,
+                          objectFit: 'contain',
+                        }}
                       />
                     )}
                     <div>

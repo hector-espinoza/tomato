@@ -6,6 +6,7 @@ import {
   validateStoreLogoBuffer,
 } from '../../server/logoValidator.js';
 import { MASKED_AMOUNT } from '../utils/format';
+import { OverviewView } from '../components/OverviewView';
 import App from '../App';
 
 vi.mock('firebase/auth', () => ({
@@ -173,5 +174,59 @@ describe('Hide/show sensitive money values toggle and logo upload validation UI'
     });
     fireEvent.change(fileInput, { target: { files: [bigPng] } });
     expect(screen.getByRole('alert').textContent).toMatch(/1 MB/i);
+  });
+
+  it('renders the static Store Brand Card in Overview when a store logo is loaded', () => {
+    const onNavigate = vi.fn();
+    const sampleLogo = 'data:image/png;base64,iVBORw0KGgo=';
+
+    const { rerender } = render(
+      <OverviewView
+        lang="en"
+        timezone="America/Mexico_City"
+        hideAmounts={false}
+        monthKey="2026-12"
+        storeName="Abarrotes La Esperanza"
+        storeLogoUrl={null}
+        transactions={[]}
+        accounts={[]}
+        products={[]}
+        payroll={[]}
+        isDemoMode={false}
+        hasAnyRealData={true}
+        seeding={false}
+        onSeedStore={() => {}}
+        onNavigate={onNavigate}
+        onQuickTransaction={() => {}}
+      />
+    );
+    expect(screen.queryByTestId('overview-store-brand-card')).toBeNull();
+
+    rerender(
+      <OverviewView
+        lang="en"
+        timezone="America/Mexico_City"
+        hideAmounts={false}
+        monthKey="2026-12"
+        storeName="Abarrotes La Esperanza"
+        storeLogoUrl={sampleLogo}
+        transactions={[]}
+        accounts={[]}
+        products={[]}
+        payroll={[]}
+        isDemoMode={false}
+        hasAnyRealData={true}
+        seeding={false}
+        onSeedStore={() => {}}
+        onNavigate={onNavigate}
+        onQuickTransaction={() => {}}
+      />
+    );
+    const card = screen.getByTestId('overview-store-brand-card');
+    expect(card).not.toBeNull();
+    const img = card.querySelector('img') as HTMLImageElement;
+    expect(img).not.toBeNull();
+    expect(img.getAttribute('src')).toBe(sampleLogo);
+    expect(card.textContent).toContain('Abarrotes La Esperanza');
   });
 });

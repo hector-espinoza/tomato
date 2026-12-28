@@ -16,9 +16,33 @@ A web application built to track daily finances and operations for an independen
   - **Font Size:** Adjustable `Small`, `Normal`, `Large`, and `Extra Large` text scaling (`A−` / `A+` controls and live preview).
   - **Language:** `English` (default) and `Español (México)`.
   - **Timezone:** Configurable IANA timezone (with browser auto-detect) for daily dates and overdue calculations.
-  - **Store Name & Logo:** Optional custom business name and server-validated store logo image (PNG, JPEG, WebP, or GIF, max 1 MB) displayed in the sidebar and on printed quotes/invoices.
+  - **Store Name & Logo:** Optional custom business name and server-validated store logo image (PNG, JPEG, WebP, or GIF, max 1 MB) showcased in a dedicated static Store Brand Card in Overview, a full-width sidebar logo banner, and printed quotes/invoices.
   - **Privacy Toggle:** One-click topbar toggle (`Hide $`) to quickly mask or reveal all monetary amounts across every view.
   - **Danger Zone:** Safe, confirmation-gated cleanup to permanently delete all synthetic test/sample data after testing while keeping real store records untouched.
+
+## Security Capabilities (Project-Lab)
+
+Tomato is built as a security-hardened cloud web application lab with defense-in-depth controls across authentication, database authorization, file uploads, HTTP transport, and supply-chain hygiene:
+
+- **Google Sign-In & Server-Verified ID Tokens:** End-user authentication uses Google Sign-In via Firebase Auth (no custom passwords or hardcoded credentials). Privileged Express endpoints (`/api/profile/logo`) verify the `Authorization: Bearer <ID_TOKEN>` header with the Firebase Admin SDK **before** parsing request bodies.
+- **Strict Single-Owner Firestore Security Rules (`firestore.rules`):**
+  - **Tenant isolation:** Every business collection (`transactions`, `accounts`, `contacts`, `documents`, `products`, `employees`, `payroll`) enforces `ownerId == request.auth.uid` on reads, queries, updates, and deletes, and stamps `ownerId` on creation.
+  - **Strict schema & business invariants:** Every document enforces `hasAll` / `hasOnly` field allowlists, enum validation, max string lengths, date/timestamp regex formats, bounded numeric ranges, and cross-field integrity checks (e.g., `paidAmount <= totalAmount` matching account `status`).
+  - **Immutability & anti-enumeration:** Ownership and audit fields (`ownerId`, `createdAt`, `employeeId`) cannot be mutated after creation; `/profiles` denies `list` to prevent user enumeration; an explicit catch-all rule (`/{document=**}`) denies any unmapped collection by default.
+- **Server-Side Validated Image Uploads (`server/logoValidator.js`, `server.js`):**
+  - Client SDK writes to `/store_logos/{userId}` and `/chunks/{chunkId}` are completely denied in Firestore Security Rules—only the authenticated backend can persist logos via Firebase Admin SDK.
+  - Uploads inspect raw binary **magic bytes** (allowing only PNG, JPEG, WebP, and GIF), explicitly reject SVG/HTML/script payloads and spoofed `Content-Type` headers (`415`), enforce a strict **1 MB** limit (`413`), and atomically split larger images into Firestore-safe base64 chunks (`<= 700,000` chars/doc).
+- **HTTP Security Headers & Caching Controls (`server.js`):**
+  - Enforces strict `Content-Security-Policy` (CSP), `Strict-Transport-Security` (HSTS in Cloud Run), `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
+  - Disables `X-Powered-By`, sets `Cache-Control: no-store` on `/api/*` and `index.html`, and returns clean JSON `404` responses for unknown `/api/*` routes.
+- **API Key & Credential Hygiene:**
+  - Runtime Firebase config (`firebase-applet-config.json`) is gitignored with zero secrets in git history; a clean template is provided in `firebase-applet-config.example.json`.
+  - Production browser API keys are restricted by HTTP referrer and limited to the minimal Firebase API targets.
+- **Data Protection & Application-Level Privacy:**
+  - All data is encrypted in transit (HTTPS/TLS) and at rest (Google-managed AES-256 in Cloud Firestore).
+  - Spreadsheet exports neutralize CSV formula injection (`CWE-1236`) in `src/utils/export.ts`.
+  - One-click **Hide `$`** privacy mode masks all financial figures across every screen for safe storefront use.
+  - Zero known dependency vulnerabilities (`npm audit --audit-level=low`), ESLint rules validation, and automated unit tests covering logo byte validation, chunking, font-size scaling, responsive sidebar behavior, and currency masking.
 
 ## Local Development
 
