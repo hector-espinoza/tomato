@@ -1,0 +1,603 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { type User } from 'firebase/auth';
+import {
+  AlertTriangle,
+  Clock,
+  Globe,
+  LogIn,
+  LogOut,
+  Minus,
+  Monitor,
+  Moon,
+  Plus,
+  Save,
+  Sparkles,
+  Sun,
+  Trash2,
+  Type,
+} from 'lucide-react';
+import { getBrowserTimezone, tr } from '../i18n';
+import { type SyntheticBreakdown } from '../hooks/useTomatoStore';
+import {
+  COMMON_TIMEZONES,
+  FONT_SIZE_ORDER,
+  type AppLanguage,
+  type FontSizeMode,
+  type ThemeMode,
+  type UserProfile,
+} from '../types';
+import { formatMXN } from '../utils/format';
+
+interface ProfileViewProps {
+  user: User | null;
+  authBusy: boolean;
+  profile: Omit<UserProfile, 'ownerId' | 'updatedAt'>;
+  syntheticBreakdown: SyntheticBreakdown;
+  seeding: boolean;
+  purgingSynthetic: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onPreviewChange: (patch: Partial<Omit<UserProfile, 'ownerId' | 'updatedAt'>>) => void;
+  onSaveProfile: (next: {
+    storeName: string;
+    theme: ThemeMode;
+    language: AppLanguage;
+    timezone: string;
+    fontSize: FontSizeMode;
+  }) => Promise<boolean>;
+  onSeedStore: () => Promise<boolean>;
+  onDeleteSynthetic: () => Promise<number>;
+}
+
+function getFontSizeLabel(size: FontSizeMode, lang: AppLanguage): string {
+  const en: Record<FontSizeMode, string> = {
+    small: 'Small',
+    normal: 'Normal',
+    large: 'Large',
+    xlarge: 'Extra Large',
+  };
+  const es: Record<FontSizeMode, string> = {
+    small: 'Pequeño',
+    normal: 'Normal',
+    large: 'Grande',
+    xlarge: 'Muy grande',
+  };
+  return (lang === 'es' ? es : en)[size];
+}
+
+export const ProfileView: React.FC<ProfileViewProps> = ({
+  user,
+  authBusy,
+  profile,
+  syntheticBreakdown,
+  seeding,
+  purgingSynthetic,
+  onSignIn,
+  onSignOut,
+  onPreviewChange,
+  onSaveProfile,
+  onSeedStore,
+  onDeleteSynthetic,
+}) => {
+  const lang = profile.language;
+  const [storeName, setStoreName] = useState(profile.storeName || '');
+  const [theme, setTheme] = useState<ThemeMode>(profile.theme);
+  const [language, setLanguage] = useState<AppLanguage>(profile.language);
+  const [timezone, setTimezone] = useState<string>(profile.timezone);
+  const [fontSize, setFontSize] = useState<FontSizeMode>(profile.fontSize);
+  const [saving, setSaving] = useState(false);
+
+  const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [confirmInput, setConfirmInput] = useState('');
+
+  useEffect(() => {
+    setStoreName(profile.storeName || '');
+    setTheme(profile.theme);
+    setLanguage(profile.language);
+    setTimezone(profile.timezone);
+    setFontSize(profile.fontSize);
+  }, [profile]);
+
+  const timezoneOptions = useMemo(() => {
+    const exists = COMMON_TIMEZONES.some((tz) => tz.value === timezone);
+    if (exists || !timezone) return COMMON_TIMEZONES;
+    return [{ value: timezone, label: `${timezone} (Custom)` }, ...COMMON_TIMEZONES];
+  }, [timezone]);
+
+  const currentTimePreview = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat(language === 'es' ? 'es-MX' : 'en-US', {
+        timeZone: timezone,
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(new Date());
+    } catch {
+      return '—';
+    }
+  }, [timezone, language]);
+
+  const fontIndex = FONT_SIZE_ORDER.indexOf(fontSize);
+  const canDecreaseFont = fontIndex > 0;
+  const canIncreaseFont = fontIndex < FONT_SIZE_ORDER.length - 1;
+
+  const handleThemePick = (nextTheme: ThemeMode) => {
+    setTheme(nextTheme);
+    onPreviewChange({ theme: nextTheme });
+  };
+
+  const handleLanguagePick = (nextLang: AppLanguage) => {
+    setLanguage(nextLang);
+    onPreviewChange({ language: nextLang });
+  };
+
+  const handleTimezoneChange = (nextTz: string) => {
+    setTimezone(nextTz);
+    onPreviewChange({ timezone: nextTz });
+  };
+
+  const handleFontSizePick = (nextSize: FontSizeMode) => {
+    setFontSize(nextSize);
+    onPreviewChange({ fontSize: nextSize });
+  };
+
+  const handleStepFontSize = (delta: -1 | 1) => {
+    const nextIdx = Math.min(FONT_SIZE_ORDER.length - 1, Math.max(0, fontIndex + delta));
+    handleFontSizePick(FONT_SIZE_ORDER[nextIdx]);
+  };
+
+  const handleDetectTimezone = () => {
+    const detected = getBrowserTimezone();
+    handleTimezoneChange(detected);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await onSaveProfile({ storeName, theme, language, timezone, fontSize });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const confirmKeyword = lang === 'es' ? 'ELIMINAR' : 'DELETE';
+
+  const handleConfirmPurge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (confirmInput.trim().toUpperCase() !== confirmKeyword) return;
+    await onDeleteSynthetic();
+    setConfirmInput('');
+    setConfirmModalOpen(false);
+  };
+
+  return (
+    <>
+      <div className="panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">{tr(lang, 'Account', 'Cuenta')}</h2>
+            <div className="panel-subtitle">
+              {tr(
+                lang,
+                'Your Google account keeps your store records private and synced across devices.',
+                'Tu cuenta de Google mantiene los registros de tu tienda privados y sincronizados en todos tus dispositivos.'
+              )}
+            </div>
+          </div>
+          {user ? (
+            <button className="btn btn-secondary btn-sm" onClick={onSignOut}>
+              <LogOut size={15} /> {tr(lang, 'Sign out', 'Cerrar sesión')}
+            </button>
+          ) : (
+            <button className="btn btn-primary btn-sm" disabled={authBusy} onClick={onSignIn}>
+              <LogIn size={15} />{' '}
+              {authBusy
+                ? tr(lang, 'Connecting…', 'Conectando…')
+                : tr(lang, 'Sign in with Google', 'Iniciar sesión con Google')}
+            </button>
+          )}
+        </div>
+        <div className="panel-body">
+          {user ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div className="user-avatar" style={{ width: 48, height: 48, fontSize: '1.1rem' }}>
+                {user.photoURL ? (
+                  <img src={user.photoURL} alt={user.displayName || 'User'} />
+                ) : (
+                  (user.displayName || user.email || 'T')[0].toUpperCase()
+                )}
+              </div>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '1rem' }}>
+                  {user.displayName || tr(lang, 'Store Owner', 'Propietario')}
+                </div>
+                <div style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>{user.email}</div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ fontSize: '0.9rem', color: 'var(--ink-secondary)' }}>
+              {tr(
+                lang,
+                'You are currently exploring in demo preview mode. You can test theme, font size, language, and timezone live below; click Save settings to sign in and store your preferences.',
+                'Actualmente estás en modo de vista previa. Puedes probar el tema, tamaño de letra, idioma y zona horaria aquí abajo; haz clic en Guardar configuración para iniciar sesión y guardar tus preferencias.'
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <form className="panel" onSubmit={handleSubmit}>
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">
+              {tr(lang, 'Store & Display Preferences', 'Preferencias de tienda y pantalla')}
+            </h2>
+            <div className="panel-subtitle">
+              {tr(
+                lang,
+                'Customize appearance, text size, language, and timezone for daily dates and printed documents.',
+                'Personaliza la apariencia, el tamaño de letra, el idioma y la zona horaria para fechas diarias y documentos imprimibles.'
+              )}
+            </div>
+          </div>
+          <button id="btn-save-profile" type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+            <Save size={15} />{' '}
+            {saving
+              ? tr(lang, 'Saving…', 'Guardando…')
+              : tr(lang, 'Save settings', 'Guardar configuración')}
+          </button>
+        </div>
+
+        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+          <div className="field" style={{ maxWidth: 460 }}>
+            <label htmlFor="profile-store-name">
+              {tr(lang, 'Store / Business Name (optional)', 'Nombre de la tienda o negocio (opcional)')}
+            </label>
+            <input
+              id="profile-store-name"
+              type="text"
+              maxLength={120}
+              placeholder={tr(lang, 'e.g. Abarrotes La Esperanza', 'Ej. Abarrotes La Esperanza')}
+              value={storeName}
+              onChange={(e) => {
+                setStoreName(e.target.value);
+                onPreviewChange({ storeName: e.target.value });
+              }}
+            />
+          </div>
+
+          <div className="field">
+            <label>{tr(lang, 'Color Theme', 'Tema de color')}</label>
+            <div className="theme-grid" role="radiogroup" aria-label={tr(lang, 'Color Theme', 'Tema de color')}>
+              <button
+                id="theme-system"
+                type="button"
+                className={`theme-card ${theme === 'system' ? 'active' : ''}`}
+                onClick={() => handleThemePick('system')}
+              >
+                <Monitor size={18} />
+                <div>
+                  <div className="theme-card-title">{tr(lang, 'System', 'Sistema')}</div>
+                  <div className="theme-card-sub">
+                    {tr(lang, 'Match device setting', 'Según tu dispositivo')}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                id="theme-light"
+                type="button"
+                className={`theme-card ${theme === 'light' ? 'active' : ''}`}
+                onClick={() => handleThemePick('light')}
+              >
+                <Sun size={18} />
+                <div>
+                  <div className="theme-card-title">{tr(lang, 'Light', 'Claro')}</div>
+                  <div className="theme-card-sub">
+                    {tr(lang, 'Warm paper ledger', 'Papel cálido diurno')}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                id="theme-dark"
+                type="button"
+                className={`theme-card ${theme === 'dark' ? 'active' : ''}`}
+                onClick={() => handleThemePick('dark')}
+              >
+                <Moon size={18} />
+                <div>
+                  <div className="theme-card-title">{tr(lang, 'Dark', 'Oscuro')}</div>
+                  <div className="theme-card-sub">
+                    {tr(lang, 'Low-glare warm espresso', 'Tono oscuro descansado')}
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Type size={14} /> {tr(lang, 'Font Size', 'Tamaño de letra')}
+            </label>
+            <div className="font-size-bar">
+              <button
+                id="btn-font-decrease"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-label={tr(lang, 'Decrease font size', 'Reducir tamaño de letra')}
+                disabled={!canDecreaseFont}
+                onClick={() => handleStepFontSize(-1)}
+              >
+                <Minus size={14} /> A−
+              </button>
+
+              <div
+                className="font-size-presets"
+                role="radiogroup"
+                aria-label={tr(lang, 'Font Size', 'Tamaño de letra')}
+              >
+                {FONT_SIZE_ORDER.map((sizeOpt) => (
+                  <button
+                    key={sizeOpt}
+                    id={`font-size-${sizeOpt}`}
+                    type="button"
+                    role="radio"
+                    aria-checked={fontSize === sizeOpt}
+                    className={fontSize === sizeOpt ? 'active' : ''}
+                    onClick={() => handleFontSizePick(sizeOpt)}
+                  >
+                    {getFontSizeLabel(sizeOpt, lang)}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                id="btn-font-increase"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-label={tr(lang, 'Increase font size', 'Aumentar tamaño de letra')}
+                disabled={!canIncreaseFont}
+                onClick={() => handleStepFontSize(1)}
+              >
+                <Plus size={14} /> A+
+              </button>
+            </div>
+
+            <div className="font-preview-box" data-testid="font-size-preview">
+              <span>
+                {tr(lang, 'Preview:', 'Vista previa:')}{' '}
+                <strong>{getFontSizeLabel(fontSize, lang)}</strong> —{' '}
+                {tr(lang, 'Daily counter sales', 'Ventas mostrador del día')}
+              </span>
+              <span className="mono" style={{ fontWeight: 700, color: 'var(--sage)' }}>
+                +{formatMXN(6480)}
+              </span>
+            </div>
+          </div>
+
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="profile-language" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Globe size={14} /> {tr(lang, 'Language', 'Idioma')}
+              </label>
+              <select
+                id="profile-language"
+                value={language}
+                onChange={(e) => handleLanguagePick(e.target.value as AppLanguage)}
+              >
+                <option value="en">English (Default)</option>
+                <option value="es">Español (México)</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="profile-timezone" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Clock size={14} /> {tr(lang, 'Timezone', 'Zona horaria')}
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <select
+                  id="profile-timezone"
+                  value={timezone}
+                  onChange={(e) => handleTimezoneChange(e.target.value)}
+                  style={{ flex: 1 }}
+                >
+                  {timezoneOptions.map((tz) => (
+                    <option key={tz.value} value={tz.value}>
+                      {tz.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleDetectTimezone}
+                >
+                  {tr(lang, 'Auto-detect', 'Detectar')}
+                </button>
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', marginTop: 2 }}>
+                {tr(lang, 'Current local time:', 'Hora local actual:')}{' '}
+                <strong className="mono">{currentTimePreview}</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </form>
+
+      <div className="panel danger-panel">
+        <div className="panel-header danger-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <AlertTriangle size={18} color="var(--crimson)" />
+            <div>
+              <h2 className="panel-title" style={{ color: 'var(--crimson)' }}>
+                {tr(lang, 'Danger Zone — Synthetic Test Data', 'Zona de peligro — Datos de prueba')}
+              </h2>
+              <div className="panel-subtitle">
+                {tr(
+                  lang,
+                  'Remove all sample records loaded for testing while keeping every real store entry intact.',
+                  'Elimina todos los registros de ejemplo cargados para pruebas sin tocar tus datos reales.'
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {!user ? (
+            <div style={{ fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
+              {tr(
+                lang,
+                'Sign in with Google to inspect or clear synthetic test data stored in your account.',
+                'Inicia sesión con Google para revisar o eliminar datos de prueba guardados en tu cuenta.'
+              )}
+            </div>
+          ) : (
+            <div className="synthetic-summary">
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>
+                  {syntheticBreakdown.total > 0
+                    ? tr(
+                        lang,
+                        `${syntheticBreakdown.total} synthetic test record(s) found`,
+                        `${syntheticBreakdown.total} registro(s) de prueba detectados`
+                      )
+                    : tr(
+                        lang,
+                        'No synthetic test data found in your account',
+                        'No hay datos de prueba en tu cuenta'
+                      )}
+                </div>
+                {syntheticBreakdown.total > 0 && (
+                  <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', marginTop: 4 }}>
+                    {[
+                      syntheticBreakdown.transactions > 0
+                        ? `${syntheticBreakdown.transactions} ${tr(lang, 'transactions', 'movimientos')}`
+                        : '',
+                      syntheticBreakdown.accounts > 0
+                        ? `${syntheticBreakdown.accounts} ${tr(lang, 'accounts', 'cuentas')}`
+                        : '',
+                      syntheticBreakdown.contacts > 0
+                        ? `${syntheticBreakdown.contacts} ${tr(lang, 'contacts', 'contactos')}`
+                        : '',
+                      syntheticBreakdown.documents > 0
+                        ? `${syntheticBreakdown.documents} ${tr(lang, 'quotes/invoices', 'cotizaciones/notas')}`
+                        : '',
+                      syntheticBreakdown.products > 0
+                        ? `${syntheticBreakdown.products} ${tr(lang, 'products', 'productos')}`
+                        : '',
+                      syntheticBreakdown.employees > 0
+                        ? `${syntheticBreakdown.employees} ${tr(lang, 'employees', 'empleados')}`
+                        : '',
+                      syntheticBreakdown.payroll > 0
+                        ? `${syntheticBreakdown.payroll} ${tr(lang, 'payroll entries', 'pagos de nómina')}`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                )}
+              </div>
+
+              <div className="toolbar-group">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={seeding || purgingSynthetic}
+                  onClick={onSeedStore}
+                >
+                  <Sparkles size={14} />{' '}
+                  {seeding
+                    ? tr(lang, 'Loading…', 'Cargando…')
+                    : tr(lang, 'Load sample data', 'Cargar datos de ejemplo')}
+                </button>
+                <button
+                  id="btn-open-purge-synthetic"
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={syntheticBreakdown.total === 0 || purgingSynthetic}
+                  onClick={() => {
+                    setConfirmInput('');
+                    setConfirmModalOpen(true);
+                  }}
+                >
+                  <Trash2 size={14} />{' '}
+                  {purgingSynthetic
+                    ? tr(lang, 'Deleting…', 'Eliminando…')
+                    : tr(lang, 'Delete all synthetic data', 'Eliminar datos de prueba')}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {confirmModalOpen && (
+        <div className="modal-backdrop" onClick={() => setConfirmModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3 style={{ color: 'var(--crimson)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AlertTriangle size={18} />
+                {tr(lang, 'Delete all synthetic test data?', '¿Eliminar todos los datos de prueba?')}
+              </h3>
+              <button className="btn btn-ghost btn-sm" onClick={() => setConfirmModalOpen(false)}>
+                {tr(lang, 'Close', 'Cerrar')}
+              </button>
+            </div>
+            <form onSubmit={handleConfirmPurge}>
+              <div className="modal-body">
+                <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--ink-secondary)' }}>
+                  {tr(
+                    lang,
+                    `This will permanently delete ${syntheticBreakdown.total} synthetic test record(s) across transactions, accounts, contacts, quotes/invoices, inventory, employees, and payroll. Any real records you created yourself will NOT be deleted.`,
+                    `Esto eliminará permanentemente ${syntheticBreakdown.total} registro(s) de prueba en movimientos, cuentas, contactos, cotizaciones/notas, inventario, empleados y nómina. Los registros reales que hayas creado NO se borrarán.`
+                  )}
+                </p>
+                <div className="field">
+                  <label htmlFor="confirm-delete-input">
+                    {tr(
+                      lang,
+                      `Type ${confirmKeyword} to confirm:`,
+                      `Escribe ${confirmKeyword} para confirmar:`
+                    )}
+                  </label>
+                  <input
+                    id="confirm-delete-input"
+                    type="text"
+                    autoFocus
+                    placeholder={confirmKeyword}
+                    value={confirmInput}
+                    onChange={(e) => setConfirmInput(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="modal-foot">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setConfirmModalOpen(false)}
+                >
+                  {tr(lang, 'Cancel', 'Cancelar')}
+                </button>
+                <button
+                  id="btn-confirm-purge-synthetic"
+                  type="submit"
+                  className="btn btn-danger"
+                  disabled={
+                    confirmInput.trim().toUpperCase() !== confirmKeyword || purgingSynthetic
+                  }
+                >
+                  <Trash2 size={14} />{' '}
+                  {purgingSynthetic
+                    ? tr(lang, 'Deleting…', 'Eliminando…')
+                    : tr(lang, 'Permanently delete', 'Eliminar permanentemente')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
