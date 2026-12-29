@@ -12,6 +12,7 @@ import {
   INVITE_TTL_MS,
   generateInviteToken,
   isAssignableRole,
+  isStoreAdminRole,
   isSuperAdminDecoded,
   isValidEmail,
   normalizeEmail,
@@ -467,12 +468,12 @@ app.get('/api/stores/:storeId/team', requireAuthMiddleware, async (req, res) => 
         };
       })
       .sort((a, b) => {
-        const rank = { owner: 0, partner: 1, viewer: 2 };
+        const rank = { owner: 0, co_owner: 1, partner: 2, viewer: 3 };
         return (rank[a.role] ?? 9) - (rank[b.role] ?? 9) || a.email.localeCompare(b.email);
       });
 
     let invites = [];
-    if (role === 'owner') {
+    if (isStoreAdminRole(role)) {
       const invitesSnap = await adminDb
         .collection('store_invites')
         .where('storeId', '==', storeId)
@@ -499,7 +500,7 @@ app.get('/api/stores/:storeId/team', requireAuthMiddleware, async (req, res) => 
   }
 });
 
-// Create a one-time email-locked invite link (owner only)
+// Create a one-time email-locked invite link (owner or co-owner)
 app.post('/api/stores/:storeId/invites', requireAuthMiddleware, jsonParser, async (req, res) => {
   const decoded = res.locals.decoded;
   const uid = decoded.uid;
@@ -512,7 +513,7 @@ app.post('/api/stores/:storeId/invites', requireAuthMiddleware, jsonParser, asyn
     return res.status(400).json({ error: 'Please enter a valid Google email address.' });
   }
   if (!isAssignableRole(role)) {
-    return res.status(400).json({ error: 'Role must be either partner or viewer.' });
+    return res.status(400).json({ error: 'Role must be co_owner, partner, or viewer.' });
   }
   if (normalizeEmail(decoded.email || '') === targetEmail) {
     return res.status(400).json({ error: 'You cannot invite your own account.' });
@@ -520,8 +521,8 @@ app.post('/api/stores/:storeId/invites', requireAuthMiddleware, jsonParser, asyn
 
   try {
     const callerRole = await resolveMemberRole(storeId, uid);
-    if (callerRole !== 'owner') {
-      return res.status(403).json({ error: 'Only the store owner can invite members.' });
+    if (!isStoreAdminRole(callerRole)) {
+      return res.status(403).json({ error: 'Only store owners or co-owners can invite members.' });
     }
 
     const membersSnap = await adminDb
@@ -573,7 +574,7 @@ app.post('/api/stores/:storeId/invites', requireAuthMiddleware, jsonParser, asyn
   }
 });
 
-// Revoke a pending invite (owner only)
+// Revoke a pending invite (owner or co-owner)
 app.delete('/api/stores/:storeId/invites/:token', requireAuthMiddleware, async (req, res) => {
   const uid = res.locals.uid;
   const storeId = String(req.params.storeId || '').trim();
@@ -584,8 +585,8 @@ app.delete('/api/stores/:storeId/invites/:token', requireAuthMiddleware, async (
 
   try {
     const callerRole = await resolveMemberRole(storeId, uid);
-    if (callerRole !== 'owner') {
-      return res.status(403).json({ error: 'Only the store owner can revoke invitations.' });
+    if (!isStoreAdminRole(callerRole)) {
+      return res.status(403).json({ error: 'Only store owners or co-owners can revoke invitations.' });
     }
     const inviteRef = adminDb.collection('store_invites').doc(token);
     const inviteSnap = await inviteRef.get();
@@ -604,7 +605,7 @@ app.delete('/api/stores/:storeId/invites/:token', requireAuthMiddleware, async (
   }
 });
 
-// Update an existing member's role between partner and viewer (owner only)
+// Update an existing member's role between co_owner, partner, and viewer (owner or co-owner; primary owner and self are locked)
 app.patch(
   '/api/stores/:storeId/members/:memberUid',
   requireAuthMiddleware,
@@ -617,16 +618,16 @@ app.patch(
 
     if (!storeId || !memberUid) return res.status(400).json({ error: 'Missing store or member ID.' });
     if (memberUid === uid || memberUid === storeId) {
-      return res.status(400).json({ error: 'Cannot change the store owner role.' });
+      return res.status(400).json({ error: 'Cannot change the primary store owner or your own role.' });
     }
     if (!isAssignableRole(nextRole)) {
-      return res.status(400).json({ error: 'Role must be either partner or viewer.' });
+      return res.status(400).json({ error: 'Role must be co_owner, partner, or viewer.' });
     }
 
     try {
       const callerRole = await resolveMemberRole(storeId, uid);
-      if (callerRole !== 'owner') {
-        return res.status(403).json({ error: 'Only the store owner can update member roles.' });
+      if (!isStoreAdminRole(callerRole)) {
+        return res.status(403).json({ error: 'Only store owners or co-owners can update member roles.' });
       }
       const memberRef = adminDb
         .collection('stores')
@@ -647,7 +648,7 @@ app.patch(
   }
 );
 
-// Immediately revoke a member's access (owner only)
+// Immediately revoke a member's access (owner or co-owner; primary owner and self are locked)
 app.delete('/api/stores/:storeId/members/:memberUid', requireAuthMiddleware, async (req, res) => {
   const uid = res.locals.uid;
   const storeId = String(req.params.storeId || '').trim();
@@ -655,13 +656,13 @@ app.delete('/api/stores/:storeId/members/:memberUid', requireAuthMiddleware, asy
 
   if (!storeId || !memberUid) return res.status(400).json({ error: 'Missing store or member ID.' });
   if (memberUid === uid || memberUid === storeId) {
-    return res.status(400).json({ error: 'Cannot remove the store owner.' });
+    return res.status(400).json({ error: 'Cannot remove the primary store owner or yourself.' });
   }
 
   try {
     const callerRole = await resolveMemberRole(storeId, uid);
-    if (callerRole !== 'owner') {
-      return res.status(403).json({ error: 'Only the store owner can remove members.' });
+    if (!isStoreAdminRole(callerRole)) {
+      return res.status(403).json({ error: 'Only store owners or co-owners can remove members.' });
     }
     const memberRef = adminDb
       .collection('stores')
@@ -767,8 +768,8 @@ app.post(
   async (req, res) => {
     const uid = res.locals.uid;
     const active = await resolveActiveStoreForUser(uid);
-    if (active.role !== 'owner') {
-      return res.status(403).json({ error: 'Only the store owner can update the store logo.' });
+    if (!isStoreAdminRole(active.role)) {
+      return res.status(403).json({ error: 'Only store owners or co-owners can update the store logo.' });
     }
     const storeId = active.storeId;
 
@@ -832,8 +833,8 @@ app.delete('/api/profile/logo', requireAuthMiddleware, async (_req, res) => {
   const uid = res.locals.uid;
   try {
     const active = await resolveActiveStoreForUser(uid);
-    if (active.role !== 'owner') {
-      return res.status(403).json({ error: 'Only the store owner can remove the store logo.' });
+    if (!isStoreAdminRole(active.role)) {
+      return res.status(403).json({ error: 'Only store owners or co-owners can remove the store logo.' });
     }
     const storeId = active.storeId;
     const logoDocRef = adminDb.collection('store_logos').doc(storeId);

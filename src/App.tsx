@@ -354,11 +354,13 @@ export function App() {
                   <div className="user-email">
                     {store.isSuperAdmin
                       ? 'Super Admin'
-                      : store.userRole === 'partner'
-                        ? tr(lang, 'Partner', 'Socio')
-                        : store.userRole === 'viewer'
-                          ? tr(lang, 'Read-only', 'Solo lectura')
-                          : store.user.email}
+                      : store.userRole === 'co_owner'
+                        ? tr(lang, 'Co-Owner', 'Copropietario')
+                        : store.userRole === 'partner'
+                          ? tr(lang, 'Partner', 'Socio')
+                          : store.userRole === 'viewer'
+                            ? tr(lang, 'Read-only', 'Solo lectura')
+                            : store.user.email}
                   </div>
                 </div>
               </button>

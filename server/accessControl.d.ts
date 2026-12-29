@@ -1,12 +1,14 @@
 export const ASSIGNABLE_ROLES: Set<string>;
 export const ALL_STORE_ROLES: Set<string>;
+export const OWNER_LEVEL_ROLES: Set<string>;
 export const FIRESTORE_FREE_TIER_BYTES: number;
 export const INVITE_TTL_MS: number;
 export const DOMAIN_COLLECTIONS: string[];
 
 export function normalizeEmail(email: unknown): string;
 export function isValidEmail(email: unknown): boolean;
-export function isAssignableRole(role: unknown): role is 'partner' | 'viewer';
+export function isAssignableRole(role: unknown): role is 'co_owner' | 'partner' | 'viewer';
+export function isStoreAdminRole(role: unknown): role is 'owner' | 'co_owner';
 export function isSuperAdminDecoded(
   decoded: { email?: string; email_verified?: boolean } | null | undefined,
   superAdminEmail: string

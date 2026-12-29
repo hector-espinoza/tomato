@@ -3,11 +3,11 @@ rules_version = '2';
 // Assumed Data Model (per-store retail finance & admin collections with RBAC in tomato-db):
 // - /profiles/{userId}: ownerId (== userId, immutable), storeName? (<=120), theme ('system'|'light'|'dark'), language ('en'|'es'), timezone (<=80), fontSize? ('small'|'normal'|'large'|'xlarge'), activeStoreId? (server-managed, immutable from client), lastLoginAt? (server-managed, immutable from client), updatedAt (ISO-8601)
 // - /stores/{storeId}: ownerId (== storeId, immutable), storeName (<=120), timezone (<=80), createdAt (ISO-8601, immutable), updatedAt (ISO-8601)
-// - /stores/{storeId}/members/{memberUid}: server-owned membership doc (uid, email, displayName, role in ['owner'|'partner'|'viewer'], addedBy, addedAt, lastLoginAt, updatedAt)
+// - /stores/{storeId}/members/{memberUid}: server-owned membership doc (uid, email, displayName, role in ['owner'|'co_owner'|'partner'|'viewer'], addedBy, addedAt, lastLoginAt, updatedAt)
 // - /store_invites/{token}: server-only invitation tokens (no client read or write)
 // - /store_logos/{storeId} & /chunks/{chunkId}: server-owned validated image (ownerId == storeId, mimeType, sizeBytes <= 1048576, inline dataUrl or <=700k-char base64 chunks, updatedAt)
-// - /transactions, /accounts, /contacts, /documents, /products: scoped by ownerId (== storeId, immutable); members (owner/partner/viewer) read; editors (owner/partner) create/update; owner deletes.
-// - /employees, /payroll: scoped by ownerId (== storeId, immutable); members (owner/partner/viewer) read; owner-only create/update/delete.
+// - /transactions, /accounts, /contacts, /documents, /products: scoped by ownerId (== storeId, immutable); members read; editors (owner/co_owner/partner) create/update; owners (owner/co_owner) delete & set isSynthetic.
+// - /employees, /payroll: scoped by ownerId (== storeId, immutable); members read; owners (owner/co_owner) create/update/delete.
 //
 // Access Matrix (strict store-scoped RBAC):
 // - /profiles/{userId}: get/create/update/delete by owner (userId == request.auth.uid) only; list denied; activeStoreId & lastLoginAt server-managed.
@@ -27,7 +27,7 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    function isStoreOwner(storeId) {
+    function isPrimaryStoreOwner(storeId) {
       return isAuthenticated() && storeId is string && request.auth.uid == storeId;
     }
 
@@ -41,20 +41,32 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)).data.get('role', '');
     }
 
+    function isStoreOwner(storeId) {
+      return isPrimaryStoreOwner(storeId)
+        || (hasMemberDoc(storeId) && getMemberRole(storeId) in ['owner', 'co_owner']);
+    }
+
     function isStoreMember(storeId) {
-      return isStoreOwner(storeId) || hasMemberDoc(storeId);
+      return isPrimaryStoreOwner(storeId) || hasMemberDoc(storeId);
     }
 
     function isStoreEditor(storeId) {
       return isStoreOwner(storeId)
-        || (hasMemberDoc(storeId) && getMemberRole(storeId) in ['owner', 'partner']);
+        || (hasMemberDoc(storeId) && getMemberRole(storeId) == 'partner');
+    }
+
+    function canSetSyntheticFlag(storeId) {
+      return !('isSynthetic' in request.resource.data)
+        || request.resource.data.isSynthetic == false
+        || isStoreOwner(storeId);
     }
 
     function isCreatingInEditableStore() {
       return isAuthenticated()
         && 'ownerId' in request.resource.data
         && request.resource.data.ownerId is string
-        && isStoreEditor(request.resource.data.ownerId);
+        && isStoreEditor(request.resource.data.ownerId)
+        && canSetSyntheticFlag(request.resource.data.ownerId);
     }
 
     function isCreatingInOwnedStore() {
@@ -296,7 +308,7 @@ service cloud.firestore {
     match /stores/{storeId} {
       allow get: if isStoreMember(storeId);
       allow list, delete: if false;
-      allow create: if isStoreOwner(storeId)
+      allow create: if isPrimaryStoreOwner(storeId)
         && request.resource.data.ownerId == storeId
         && isValidStore(request.resource.data);
       allow update: if isStoreOwner(storeId)

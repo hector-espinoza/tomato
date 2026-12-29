@@ -5,6 +5,7 @@ import {
   estimateDocumentBytes,
   generateInviteToken,
   isAssignableRole,
+  isStoreAdminRole,
   isSuperAdminDecoded,
   isValidEmail,
   summarizeAdminMetrics,
@@ -26,11 +27,17 @@ describe('Server RBAC helpers and Super Admin metrics aggregator', () => {
     expect(isSuperAdminDecoded({ email: 'admin@example.com', email_verified: true }, '')).toBe(false);
   });
 
-  it('validates assignable roles, emails, and high-entropy invite tokens', () => {
+  it('validates assignable roles (including co_owner), owner-level admin roles, emails, and invite tokens', () => {
+    expect(isAssignableRole('co_owner')).toBe(true);
     expect(isAssignableRole('partner')).toBe(true);
     expect(isAssignableRole('viewer')).toBe(true);
     expect(isAssignableRole('owner')).toBe(false);
     expect(isAssignableRole('admin')).toBe(false);
+
+    expect(isStoreAdminRole('owner')).toBe(true);
+    expect(isStoreAdminRole('co_owner')).toBe(true);
+    expect(isStoreAdminRole('partner')).toBe(false);
+    expect(isStoreAdminRole('viewer')).toBe(false);
 
     expect(isValidEmail('partner@gmail.com')).toBe(true);
     expect(isValidEmail('not-an-email')).toBe(false);
@@ -69,6 +76,13 @@ describe('Server RBAC helpers and Super Admin metrics aggregator', () => {
             displayName: 'Dad',
             role: 'owner',
             lastLoginAt: '2026-12-28T20:00:00.000Z',
+          },
+          {
+            uid: 'co-owner-1',
+            email: 'son@example.com',
+            displayName: 'Son',
+            role: 'co_owner',
+            lastLoginAt: '2026-12-28T23:00:00.000Z',
           },
           {
             uid: 'partner-1',
@@ -127,9 +141,9 @@ describe('Server RBAC helpers and Super Admin metrics aggregator', () => {
     });
 
     expect(summary.totals.registeredStores).toBe(2);
-    expect(summary.totals.totalSystemUsers).toBe(4);
-    expect(summary.totals.activeUsers24h).toBe(2);
-    expect(summary.totals.activeUsers7d).toBe(3);
+    expect(summary.totals.totalSystemUsers).toBe(5);
+    expect(summary.totals.activeUsers24h).toBe(3);
+    expect(summary.totals.activeUsers7d).toBe(4);
     expect(summary.totals.pendingInvitesCount).toBe(1);
     expect(summary.totals.freeTierLimitBytes).toBe(FIRESTORE_FREE_TIER_BYTES);
     expect(summary.totals.totalEstimatedBytes).toBeGreaterThan(10_000);
@@ -137,11 +151,13 @@ describe('Server RBAC helpers and Super Admin metrics aggregator', () => {
 
     const store1 = summary.stores.find((s) => s.storeId === 'owner-1') as {
       systemUserCount: number;
+      roleCounts: { owner: number; co_owner: number; partner: number; viewer: number };
       lastLoginAt: string;
       logoSizeBytes: number;
     };
-    expect(store1.systemUserCount).toBe(3); // 3 system users, NOT 5 (excludes 2 employees)
-    expect(store1.lastLoginAt).toBe('2026-12-28T22:00:00.000Z');
+    expect(store1.systemUserCount).toBe(4); // 4 system users, NOT 6 (excludes 2 employees)
+    expect(store1.roleCounts.co_owner).toBe(1);
+    expect(store1.lastLoginAt).toBe('2026-12-28T23:00:00.000Z');
     expect(store1.logoSizeBytes).toBe(120_000);
   });
 });
@@ -156,9 +172,9 @@ describe('AdminDashboardView rendering', () => {
       generatedAt: '2026-12-29T00:00:00.000Z',
       totals: {
         registeredStores: 2,
-        totalSystemUsers: 4,
-        activeUsers24h: 2,
-        activeUsers7d: 3,
+        totalSystemUsers: 5,
+        activeUsers24h: 3,
+        activeUsers7d: 4,
         totalDocuments: 48,
         totalEstimatedBytes: 256_000,
         freeTierLimitBytes: FIRESTORE_FREE_TIER_BYTES,
@@ -173,9 +189,9 @@ describe('AdminDashboardView rendering', () => {
           ownerName: 'Dad',
           timezone: 'America/Mexico_City',
           createdAt: '2026-12-01T10:00:00.000Z',
-          lastLoginAt: '2026-12-28T22:00:00.000Z',
-          systemUserCount: 3,
-          roleCounts: { owner: 1, partner: 1, viewer: 1 },
+          lastLoginAt: '2026-12-28T23:00:00.000Z',
+          systemUserCount: 4,
+          roleCounts: { owner: 1, co_owner: 1, partner: 1, viewer: 1 },
           totalDocuments: 40,
           docCounts: {
             transactions: 20,
@@ -197,13 +213,13 @@ describe('AdminDashboardView rendering', () => {
       ],
       recentLogins: [
         {
-          uid: 'partner-1',
-          email: 'partner@example.com',
-          displayName: 'Store Partner',
+          uid: 'co-owner-1',
+          email: 'son@example.com',
+          displayName: 'Store Co-Owner',
           storeId: 'owner-1',
           storeName: 'Abarrotes La Esperanza',
-          role: 'partner',
-          lastLoginAt: '2026-12-28T22:00:00.000Z',
+          role: 'co_owner',
+          lastLoginAt: '2026-12-28T23:00:00.000Z',
         },
       ],
     };
@@ -220,9 +236,9 @@ describe('AdminDashboardView rendering', () => {
     );
 
     expect(screen.getByTestId('admin-kpi-stores').textContent).toBe('2');
-    expect(screen.getByTestId('admin-kpi-users').textContent).toBe('4');
+    expect(screen.getByTestId('admin-kpi-users').textContent).toBe('5');
     expect(screen.getByTestId('admin-kpi-storage').textContent).toContain('KB');
     expect(screen.getAllByText(/Abarrotes La Esperanza/).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/Store Partner/)).toBeTruthy();
+    expect(screen.getByText(/Store Co-Owner/)).toBeTruthy();
   });
 });

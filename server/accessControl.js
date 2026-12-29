@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 
-export const ASSIGNABLE_ROLES = new Set(['partner', 'viewer']);
-export const ALL_STORE_ROLES = new Set(['owner', 'partner', 'viewer']);
+export const ASSIGNABLE_ROLES = new Set(['co_owner', 'partner', 'viewer']);
+export const ALL_STORE_ROLES = new Set(['owner', 'co_owner', 'partner', 'viewer']);
+export const OWNER_LEVEL_ROLES = new Set(['owner', 'co_owner']);
 export const FIRESTORE_FREE_TIER_BYTES = 1024 * 1024 * 1024; // 1 GiB
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
@@ -26,6 +27,10 @@ export function isValidEmail(email) {
 
 export function isAssignableRole(role) {
   return typeof role === 'string' && ASSIGNABLE_ROLES.has(role);
+}
+
+export function isStoreAdminRole(role) {
+  return typeof role === 'string' && OWNER_LEVEL_ROLES.has(role);
 }
 
 export function isSuperAdminDecoded(decoded, superAdminEmail) {
@@ -273,7 +278,7 @@ export function summarizeAdminMetrics({
     .map((entry) => {
       totalDocuments += entry.totalDocuments;
       totalEstimatedBytes += entry.estimatedBytes;
-      const roleCounts = { owner: 0, partner: 0, viewer: 0 };
+      const roleCounts = { owner: 0, co_owner: 0, partner: 0, viewer: 0 };
       for (const m of entry.members) {
         roleCounts[m.role] = (roleCounts[m.role] || 0) + 1;
       }

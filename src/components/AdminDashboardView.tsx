@@ -46,6 +46,7 @@ function formatDateTime(iso: string | null, lang: AppLanguage, timezone: string)
 
 function roleLabel(role: StoreRole, lang: AppLanguage): string {
   if (role === 'owner') return tr(lang, 'Owner', 'Propietario');
+  if (role === 'co_owner') return tr(lang, 'Co-Owner', 'Copropietario');
   if (role === 'partner') return tr(lang, 'Partner', 'Socio');
   return tr(lang, 'Viewer', 'Solo lectura');
 }
@@ -265,6 +266,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         <span className="pill pill-neutral">
                           {s.roleCounts.owner} {tr(lang, 'own', 'prop')}
                         </span>
+                        {s.roleCounts.co_owner > 0 && (
+                          <span className="pill pill-neutral">
+                            {s.roleCounts.co_owner} {tr(lang, 'co-own', 'coprop')}
+                          </span>
+                        )}
                         {s.roleCounts.partner > 0 && (
                           <span className="pill pill-sage">
                             {s.roleCounts.partner} {tr(lang, 'part', 'soc')}

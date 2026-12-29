@@ -96,6 +96,7 @@ function getFontSizeLabel(size: FontSizeMode, lang: AppLanguage): string {
 
 function getRoleDisplayLabel(role: StoreRole, lang: AppLanguage): string {
   if (role === 'owner') return tr(lang, 'Store Owner', 'Propietario');
+  if (role === 'co_owner') return tr(lang, 'Co-Owner', 'Copropietario');
   if (role === 'partner') return tr(lang, 'Partner (Editor)', 'Socio (Editor)');
   return tr(lang, 'Read-only Viewer', 'Solo lectura');
 }
@@ -133,7 +134,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onDeleteSynthetic,
 }) => {
   const lang = profile.language;
-  const isOwner = userRole === 'owner';
+  const isOwner = userRole === 'owner' || userRole === 'co_owner';
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const [storeName, setStoreName] = useState(effectiveStoreName || profile.storeName || '');
   const [theme, setTheme] = useState<ThemeMode>(profile.theme);
@@ -653,7 +654,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             >
               <div style={{ fontWeight: 600, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <UserPlus size={15} color="var(--tomato)" />
-                {tr(lang, 'Invite a Partner or Read-only Viewer', 'Invitar a un socio o usuario de solo lectura')}
+                {tr(lang, 'Invite a Co-Owner, Partner, or Viewer', 'Invitar a un copropietario, socio o lector')}
               </div>
               <div className="invite-form-row">
                 <input
@@ -671,6 +672,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onChange={(e) => setInviteRole(e.target.value as AssignableRole)}
                   aria-label={tr(lang, 'Initial role', 'Rol inicial')}
                 >
+                  <option value="co_owner">
+                    {tr(lang, 'Co-Owner (Full store access)', 'Copropietario (Acceso total)')}
+                  </option>
                   <option value="partner">
                     {tr(lang, 'Partner (Edit operations)', 'Socio (Editar operaciones)')}
                   </option>
@@ -690,8 +694,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
                 {tr(
                   lang,
-                  'The link works once for 7 days and only for the exact Google email entered above. Partners can record/edit daily operations; deletions, payroll, branding, and team access stay Owner-only.',
-                  'El enlace funciona una sola vez durante 7 días y solo para el correo de Google exacto indicado arriba. Los socios pueden registrar/editar operaciones; eliminaciones, nómina, marca y equipo quedan solo para el propietario.'
+                  'The link works once for 7 days and only for the exact Google email entered above. Co-Owners have full store access (the primary owner can never be removed); Partners edit daily operations; Viewers are read-only.',
+                  'El enlace funciona una sola vez durante 7 días y solo para el correo de Google exacto indicado arriba. Los copropietarios tienen acceso total (el propietario principal nunca puede ser eliminado); los socios editan operaciones diarias; los lectores son de solo lectura.'
                 )}
               </div>
             </form>
@@ -767,10 +771,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       </div>
                     </div>
                     <div className="toolbar-group">
-                      {member.role === 'owner' || !isOwner ? (
+                      {member.role === 'owner' || member.uid === user?.uid || !isOwner ? (
                         <span
                           className={`pill ${
-                            member.role === 'owner'
+                            member.role === 'owner' || member.role === 'co_owner'
                               ? 'pill-neutral'
                               : member.role === 'partner'
                                 ? 'pill-sage'
@@ -790,6 +794,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                               onUpdateMemberRole(member.uid, e.target.value as AssignableRole)
                             }
                           >
+                            <option value="co_owner">{tr(lang, 'Co-Owner', 'Copropietario')}</option>
                             <option value="partner">{tr(lang, 'Partner', 'Socio')}</option>
                             <option value="viewer">{tr(lang, 'Read-only Viewer', 'Solo lectura')}</option>
                           </select>

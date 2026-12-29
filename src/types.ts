@@ -9,8 +9,8 @@ export const FONT_SIZE_ORDER: readonly FontSizeMode[] = [
   'xlarge',
 ] as const;
 
-export type StoreRole = 'owner' | 'partner' | 'viewer';
-export type AssignableRole = 'partner' | 'viewer';
+export type StoreRole = 'owner' | 'co_owner' | 'partner' | 'viewer';
+export type AssignableRole = 'co_owner' | 'partner' | 'viewer';
 
 export interface StoreMember {
   uid: string;
@@ -39,7 +39,7 @@ export interface AdminStoreSummary {
   createdAt: string | null;
   lastLoginAt: string | null;
   systemUserCount: number;
-  roleCounts: { owner: number; partner: number; viewer: number };
+  roleCounts: { owner: number; co_owner: number; partner: number; viewer: number };
   totalDocuments: number;
   docCounts: {
     transactions: number;

@@ -164,8 +164,8 @@ export function useTomatoStore() {
 
   const lang: AppLanguage = profile.language;
   const timezone: string = profile.timezone;
-  const isOwner = userRole === 'owner';
-  const canEdit = userRole === 'owner' || userRole === 'partner';
+  const isOwner = userRole === 'owner' || userRole === 'co_owner';
+  const canEdit = userRole === 'owner' || userRole === 'co_owner' || userRole === 'partner';
   const effectiveStoreName = sharedStoreName || profile.storeName || '';
 
   // Apply color theme (light / dark / system) to root element
@@ -299,7 +299,12 @@ export function useTomatoStore() {
           if (typeof data.storeId === 'string' && data.storeId) {
             setActiveStoreId(data.storeId);
           }
-          if (data.role === 'owner' || data.role === 'partner' || data.role === 'viewer') {
+          if (
+            data.role === 'owner' ||
+            data.role === 'co_owner' ||
+            data.role === 'partner' ||
+            data.role === 'viewer'
+          ) {
             setUserRole(data.role);
           }
           setIsSuperAdmin(Boolean(data.isSuperAdmin));
@@ -307,11 +312,17 @@ export function useTomatoStore() {
             setSharedStoreName(data.storeName.trim());
           }
           if (data.inviteAccepted) {
+            const joinedRoleLabel =
+              data.role === 'co_owner'
+                ? tr(lang, 'Co-Owner', 'Copropietario')
+                : data.role === 'partner'
+                  ? tr(lang, 'Partner', 'Socio')
+                  : tr(lang, 'Viewer', 'Solo lectura');
             showToast(
               tr(
                 lang,
-                `Joined store workspace as ${data.role === 'partner' ? 'Partner' : 'Viewer'}`,
-                `Te uniste a la tienda como ${data.role === 'partner' ? 'Socio' : 'Solo lectura'}`
+                `Joined store workspace as ${joinedRoleLabel}`,
+                `Te uniste a la tienda como ${joinedRoleLabel}`
               )
             );
           } else if (data.inviteError) {
@@ -1457,7 +1468,12 @@ export function useTomatoStore() {
       }
       setTeamMembers(Array.isArray(data.members) ? data.members : []);
       setTeamInvites(Array.isArray(data.invites) ? data.invites : []);
-      if (data.role === 'owner' || data.role === 'partner' || data.role === 'viewer') {
+      if (
+        data.role === 'owner' ||
+        data.role === 'co_owner' ||
+        data.role === 'partner' ||
+        data.role === 'viewer'
+      ) {
         setUserRole(data.role);
       }
     } catch {
