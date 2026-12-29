@@ -36,7 +36,9 @@ import {
 import { getBrowserTimezone, tr } from '../i18n';
 import {
   type Account,
+  type AdminMetricsSummary,
   type AppLanguage,
+  type AssignableRole,
   type BusinessDocument,
   type Contact,
   type DocStatus,
@@ -44,10 +46,35 @@ import {
   type FontSizeMode,
   type PayrollEntry,
   type Product,
+  type StoreInvite,
+  type StoreMember,
+  type StoreRole,
   type ThemeMode,
   type Transaction,
   type UserProfile,
 } from '../types';
+
+const INVITE_STORAGE_KEY = 'tomato_invite_token';
+
+function readInitialInviteToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get('invite')?.trim() || '';
+    if (/^[a-f0-9]{24,96}$/i.test(fromUrl)) {
+      window.sessionStorage.setItem(INVITE_STORAGE_KEY, fromUrl);
+      params.delete('invite');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+      return fromUrl;
+    }
+    const stored = window.sessionStorage.getItem(INVITE_STORAGE_KEY)?.trim() || '';
+    return /^[a-f0-9]{24,96}$/i.test(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const clean: Record<string, unknown> = {};
@@ -107,6 +134,24 @@ export function useTomatoStore() {
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
 
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() =>
+    readInitialInviteToken()
+  );
+  const [inviteNotice, setInviteNotice] = useState<string | null>(null);
+  const [activeStoreId, setActiveStoreId] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<StoreRole>('owner');
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [sharedStoreName, setSharedStoreName] = useState<string>('');
+
+  const [teamMembers, setTeamMembers] = useState<StoreMember[]>([]);
+  const [teamInvites, setTeamInvites] = useState<StoreInvite[]>([]);
+  const [teamBusy, setTeamBusy] = useState(false);
+  const [teamError, setTeamError] = useState<string | null>(null);
+
+  const [adminMetrics, setAdminMetrics] = useState<AdminMetricsSummary | null>(null);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
+
   const [profile, setProfile] = useState<Omit<UserProfile, 'ownerId' | 'updatedAt'>>(DEFAULT_PROFILE);
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
@@ -119,6 +164,9 @@ export function useTomatoStore() {
 
   const lang: AppLanguage = profile.language;
   const timezone: string = profile.timezone;
+  const isOwner = userRole === 'owner';
+  const canEdit = userRole === 'owner' || userRole === 'partner';
+  const effectiveStoreName = sharedStoreName || profile.storeName || '';
 
   // Apply color theme (light / dark / system) to root element
   useEffect(() => {
@@ -171,23 +219,24 @@ export function useTomatoStore() {
     }, 3400);
   }, []);
 
+  // Auth listener + server session bootstrap (resolves activeStoreId, role, invite redemption, isSuperAdmin)
   useEffect(() => {
-    const unsubs: Unsubscribe[] = [];
-    const clearSubs = () => {
-      while (unsubs.length > 0) {
-        const fn = unsubs.pop();
-        fn?.();
-      }
-    };
-
+    let cancelled = false;
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
-      clearSubs();
       setUser(currentUser);
       setAuthReady(true);
       setStoreError(null);
       setLogoError(null);
+      setInviteNotice(null);
 
       if (!currentUser) {
+        setActiveStoreId(null);
+        setUserRole('owner');
+        setIsSuperAdmin(false);
+        setSharedStoreName('');
+        setTeamMembers([]);
+        setTeamInvites([]);
+        setAdminMetrics(null);
         setStoreLogoUrl(null);
         setTransactions([]);
         setAccounts([]);
@@ -200,11 +249,98 @@ export function useTomatoStore() {
       }
 
       setAuthNotice(null);
-      const uid = currentUser.uid;
+      // Optimistic default to own store so existing owners and unit tests render immediately
+      setActiveStoreId(currentUser.uid);
+      setUserRole('owner');
 
-      // Subscribe to user profile document
-      const profileRef = doc(db, 'profiles', uid);
-      const unsubProfile = onSnapshot(
+      if (typeof currentUser.getIdToken !== 'function') {
+        return;
+      }
+
+      const tokenToRedeem =
+        pendingInviteToken ||
+        (typeof window !== 'undefined'
+          ? window.sessionStorage.getItem(INVITE_STORAGE_KEY)
+          : null);
+
+      void currentUser
+        .getIdToken()
+        .then((idToken) =>
+          fetch('/api/session/bootstrap', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(tokenToRedeem ? { inviteToken: tokenToRedeem } : {}),
+          })
+        )
+        .then(async (res) => {
+          if (!res.ok || cancelled) return;
+          const data = (await res.json().catch(() => null)) as {
+            storeId?: string;
+            role?: StoreRole;
+            storeName?: string;
+            isSuperAdmin?: boolean;
+            inviteAccepted?: boolean;
+            inviteError?: string | null;
+          } | null;
+          if (!data || cancelled) return;
+
+          if (tokenToRedeem) {
+            try {
+              window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+            } catch {
+              // ignore storage errors
+            }
+            setPendingInviteToken(null);
+          }
+
+          if (typeof data.storeId === 'string' && data.storeId) {
+            setActiveStoreId(data.storeId);
+          }
+          if (data.role === 'owner' || data.role === 'partner' || data.role === 'viewer') {
+            setUserRole(data.role);
+          }
+          setIsSuperAdmin(Boolean(data.isSuperAdmin));
+          if (typeof data.storeName === 'string' && data.storeName.trim()) {
+            setSharedStoreName(data.storeName.trim());
+          }
+          if (data.inviteAccepted) {
+            showToast(
+              tr(
+                lang,
+                `Joined store workspace as ${data.role === 'partner' ? 'Partner' : 'Viewer'}`,
+                `Te uniste a la tienda como ${data.role === 'partner' ? 'Socio' : 'Solo lectura'}`
+              )
+            );
+          } else if (data.inviteError) {
+            setInviteNotice(data.inviteError);
+          }
+        })
+        .catch(() => {
+          // Offline / local Vite dev without Express server falls back cleanly to owner mode
+        });
+    });
+
+    return () => {
+      cancelled = true;
+      unsubAuth();
+    };
+  }, [lang, pendingInviteToken, showToast]);
+
+  // Firestore real-time subscriptions scoped to the user's activeStoreId
+  useEffect(() => {
+    if (!user || !activeStoreId) return;
+
+    const uid = user.uid;
+    const storeId = activeStoreId;
+    const unsubs: Unsubscribe[] = [];
+
+    // 1. Personal profile preferences (theme, language, fontSize, timezone)
+    const profileRef = doc(db, 'profiles', uid);
+    unsubs.push(
+      onSnapshot(
         profileRef,
         (snap) => {
           if (snap.exists()) {
@@ -233,12 +369,32 @@ export function useTomatoStore() {
         (err) => {
           handleFirestoreError(err, OperationType.GET, `profiles/${uid}`);
         }
-      );
-      unsubs.push(unsubProfile);
+      )
+    );
 
-      // Subscribe to server-validated store logo document (read-only from client)
-      const logoRef = doc(db, 'store_logos', uid);
-      const unsubLogo = onSnapshot(
+    // 2. Shared store metadata (storeName synced across owner, partner, and viewer)
+    const storeDocRef = doc(db, 'stores', storeId);
+    unsubs.push(
+      onSnapshot(
+        storeDocRef,
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as { storeName?: unknown };
+            if (typeof data.storeName === 'string') {
+              setSharedStoreName(data.storeName);
+            }
+          }
+        },
+        () => {
+          // Ignore if store doc not yet bootstrapped
+        }
+      )
+    );
+
+    // 3. Server-validated store logo document (readable by all store members)
+    const logoRef = doc(db, 'store_logos', storeId);
+    unsubs.push(
+      onSnapshot(
         logoRef,
         (snap) => {
           if (!snap.exists()) {
@@ -259,7 +415,7 @@ export function useTomatoStore() {
             data.chunkCount > 0 &&
             typeof data.mimeType === 'string'
           ) {
-            void getDocs(collection(db, 'store_logos', uid, 'chunks'))
+            void getDocs(collection(db, 'store_logos', storeId, 'chunks'))
               .then((chunkSnap) => {
                 const ordered = chunkSnap.docs
                   .map((d) => d.data() as { index?: number; data?: string })
@@ -269,70 +425,70 @@ export function useTomatoStore() {
                 setStoreLogoUrl(ordered ? `data:${data.mimeType};base64,${ordered}` : null);
               })
               .catch((err) => {
-                handleFirestoreError(err, OperationType.LIST, `store_logos/${uid}/chunks`);
+                handleFirestoreError(err, OperationType.LIST, `store_logos/${storeId}/chunks`);
               });
             return;
           }
           setStoreLogoUrl(null);
         },
         (err) => {
-          handleFirestoreError(err, OperationType.GET, `store_logos/${uid}`);
+          handleFirestoreError(err, OperationType.GET, `store_logos/${storeId}`);
+        }
+      )
+    );
+
+    const subscribeCollection = <T extends { id: string }>(
+      colName: string,
+      setter: (rows: T[]) => void
+    ) => {
+      const q = query(collection(db, colName), where('ownerId', '==', storeId));
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          const rows = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<T, 'id'>),
+          })) as T[];
+          setter(rows);
+        },
+        (err) => {
+          setStoreError(
+            'Could not load some store data. Check your connection or sign in again.'
+          );
+          handleFirestoreError(err, OperationType.LIST, colName);
         }
       );
-      unsubs.push(unsubLogo);
+      unsubs.push(unsub);
+    };
 
-      const subscribeCollection = <T extends { id: string }>(
-        colName: string,
-        setter: (rows: T[]) => void
-      ) => {
-        const q = query(collection(db, colName), where('ownerId', '==', uid));
-        const unsub = onSnapshot(
-          q,
-          (snap) => {
-            const rows = snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<T, 'id'>),
-            })) as T[];
-            setter(rows);
-          },
-          (err) => {
-            setStoreError(
-              'Could not load some store data. Check your connection or sign in again.'
-            );
-            handleFirestoreError(err, OperationType.LIST, colName);
-          }
-        );
-        unsubs.push(unsub);
-      };
-
-      subscribeCollection<Transaction>('transactions', (rows) =>
-        setTransactions(sortByDateDesc(rows, (r) => r.date))
-      );
-      subscribeCollection<Account>('accounts', (rows) =>
-        setAccounts(sortByDateDesc(rows, (r) => r.dueDate))
-      );
-      subscribeCollection<Contact>('contacts', (rows) =>
-        setContacts([...rows].sort((a, b) => a.name.localeCompare(b.name)))
-      );
-      subscribeCollection<BusinessDocument>('documents', (rows) =>
-        setDocuments(sortByDateDesc(rows, (r) => r.issueDate))
-      );
-      subscribeCollection<Product>('products', (rows) =>
-        setProducts([...rows].sort((a, b) => a.name.localeCompare(b.name)))
-      );
-      subscribeCollection<Employee>('employees', (rows) =>
-        setEmployees([...rows].sort((a, b) => a.name.localeCompare(b.name)))
-      );
-      subscribeCollection<PayrollEntry>('payroll', (rows) =>
-        setPayroll(sortByDateDesc(rows, (r) => r.payDate))
-      );
-    });
+    subscribeCollection<Transaction>('transactions', (rows) =>
+      setTransactions(sortByDateDesc(rows, (r) => r.date))
+    );
+    subscribeCollection<Account>('accounts', (rows) =>
+      setAccounts(sortByDateDesc(rows, (r) => r.dueDate))
+    );
+    subscribeCollection<Contact>('contacts', (rows) =>
+      setContacts([...rows].sort((a, b) => a.name.localeCompare(b.name)))
+    );
+    subscribeCollection<BusinessDocument>('documents', (rows) =>
+      setDocuments(sortByDateDesc(rows, (r) => r.issueDate))
+    );
+    subscribeCollection<Product>('products', (rows) =>
+      setProducts([...rows].sort((a, b) => a.name.localeCompare(b.name)))
+    );
+    subscribeCollection<Employee>('employees', (rows) =>
+      setEmployees([...rows].sort((a, b) => a.name.localeCompare(b.name)))
+    );
+    subscribeCollection<PayrollEntry>('payroll', (rows) =>
+      setPayroll(sortByDateDesc(rows, (r) => r.payDate))
+    );
 
     return () => {
-      clearSubs();
-      unsubAuth();
+      while (unsubs.length > 0) {
+        unsubs.pop()?.();
+      }
     };
-  }, []);
+  }, [user, activeStoreId]);
 
   const handleSignIn = useCallback(async (): Promise<User | null> => {
     setAuthBusy(true);
@@ -371,15 +527,18 @@ export function useTomatoStore() {
     return await handleSignIn();
   }, [handleSignIn]);
 
-  // Preview-only immediate visual update (without persisting if signed out)
+  // Preview-only immediate visual update
   const setPreviewPreferences = useCallback(
     (patch: Partial<Omit<UserProfile, 'ownerId' | 'updatedAt'>>) => {
       setProfile((prev) => ({ ...prev, ...patch }));
+      if (typeof patch.storeName === 'string' && isOwner) {
+        setSharedStoreName(patch.storeName);
+      }
     },
-    []
+    [isOwner]
   );
 
-  // Persist profile settings to Firestore profiles/{uid}
+  // Persist profile settings (merge:true preserves server-managed activeStoreId & lastLoginAt)
   const saveProfile = useCallback(
     async (next: {
       storeName: string;
@@ -392,18 +551,42 @@ export function useTomatoStore() {
       const activeUser = await ensureAuthenticated();
       if (!activeUser) return false;
 
+      const nowIso = new Date().toISOString();
+      const cleanName = next.storeName.trim().slice(0, 120);
+      const cleanTz = next.timezone.trim().slice(0, 80) || 'America/Mexico_City';
+
       const payload = stripUndefined({
         ownerId: activeUser.uid,
-        storeName: next.storeName.trim().slice(0, 120),
+        storeName: isOwner ? cleanName : undefined,
         theme: next.theme,
         language: next.language,
-        timezone: next.timezone.trim().slice(0, 80) || 'America/Mexico_City',
+        timezone: cleanTz,
         fontSize: next.fontSize,
-        updatedAt: new Date().toISOString(),
+        updatedAt: nowIso,
       });
 
       try {
-        await setDoc(doc(db, 'profiles', activeUser.uid), payload);
+        await setDoc(doc(db, 'profiles', activeUser.uid), payload, { merge: true });
+        if (isOwner) {
+          const storeId = activeStoreId || activeUser.uid;
+          setSharedStoreName(cleanName);
+          const storeRef = doc(db, 'stores', storeId);
+          try {
+            await updateDoc(storeRef, {
+              storeName: cleanName || 'Tomato',
+              timezone: cleanTz,
+              updatedAt: nowIso,
+            });
+          } catch {
+            await setDoc(storeRef, {
+              ownerId: storeId,
+              storeName: cleanName || 'Tomato',
+              timezone: cleanTz,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            });
+          }
+        }
         showToast(
           tr(next.language, 'Profile settings saved', 'Configuración guardada')
         );
@@ -412,7 +595,7 @@ export function useTomatoStore() {
         handleFirestoreError(err, OperationType.WRITE, `profiles/${activeUser.uid}`);
       }
     },
-    [ensureAuthenticated, showToast]
+    [ensureAuthenticated, isOwner, activeStoreId, showToast]
   );
 
   // Transactions
@@ -424,7 +607,7 @@ export function useTomatoStore() {
       const activeUser = await ensureAuthenticated();
       if (!activeUser) return false;
       const payload = stripUndefined({
-        ownerId: activeUser.uid,
+        ownerId: activeStoreId || activeUser.uid,
         type: input.type,
         date: input.date,
         amount: Number(input.amount),
@@ -487,7 +670,7 @@ export function useTomatoStore() {
       const paid = Math.min(Math.max(Number(input.paidAmount) || 0, 0), total);
       const status: Account['status'] = paid >= total ? 'paid' : paid > 0 ? 'partial' : 'pending';
       const payload = stripUndefined({
-        ownerId: activeUser.uid,
+        ownerId: activeStoreId || activeUser.uid,
         kind: input.kind,
         contactName: input.contactName.trim().slice(0, 120),
         concept: input.concept.trim().slice(0, 200),
@@ -549,7 +732,7 @@ export function useTomatoStore() {
           await addDoc(
             collection(db, 'transactions'),
             stripUndefined({
-              ownerId: activeUser.uid,
+              ownerId: activeStoreId || activeUser.uid,
               type: account.kind === 'receivable' ? 'income' : 'expense',
               date: paymentDate,
               amount: cleanPayment,
@@ -605,7 +788,7 @@ export function useTomatoStore() {
       const activeUser = await ensureAuthenticated();
       if (!activeUser) return false;
       const payload = stripUndefined({
-        ownerId: activeUser.uid,
+        ownerId: activeStoreId || activeUser.uid,
         role: input.role,
         name: input.name.trim().slice(0, 120),
         businessName: input.businessName?.trim().slice(0, 120),
@@ -682,7 +865,7 @@ export function useTomatoStore() {
       const total = Number((subtotal + taxAmount).toFixed(2));
 
       const payload = stripUndefined({
-        ownerId: activeUser.uid,
+        ownerId: activeStoreId || activeUser.uid,
         docType: input.docType,
         folio: input.folio.trim().slice(0, 40),
         contactName: input.contactName.trim().slice(0, 120),
@@ -736,7 +919,7 @@ export function useTomatoStore() {
           await addDoc(
             collection(db, 'transactions'),
             stripUndefined({
-              ownerId: activeUser.uid,
+              ownerId: activeStoreId || activeUser.uid,
               type: 'income',
               date: docItem.issueDate,
               amount: docItem.total,
@@ -782,7 +965,7 @@ export function useTomatoStore() {
       const activeUser = await ensureAuthenticated();
       if (!activeUser) return false;
       const payload = stripUndefined({
-        ownerId: activeUser.uid,
+        ownerId: activeStoreId || activeUser.uid,
         sku: input.sku.trim().toUpperCase().slice(0, 40),
         name: input.name.trim().slice(0, 120),
         category: input.category.trim().slice(0, 60),
@@ -855,7 +1038,7 @@ export function useTomatoStore() {
       const activeUser = await ensureAuthenticated();
       if (!activeUser) return false;
       const payload = stripUndefined({
-        ownerId: activeUser.uid,
+        ownerId: activeStoreId || activeUser.uid,
         name: input.name.trim().slice(0, 120),
         role: input.role.trim().slice(0, 80),
         phone: input.phone?.trim().slice(0, 30),
@@ -913,7 +1096,7 @@ export function useTomatoStore() {
       const deductions = Math.max(0, Number(input.deductions) || 0);
       const netAmount = Math.max(0, Number((baseAmount + bonus - deductions).toFixed(2)));
       const payload = stripUndefined({
-        ownerId: activeUser.uid,
+        ownerId: activeStoreId || activeUser.uid,
         employeeId: input.employeeId.slice(0, 128),
         employeeName: input.employeeName.trim().slice(0, 120),
         payDate: input.payDate,
@@ -932,7 +1115,7 @@ export function useTomatoStore() {
           await addDoc(
             collection(db, 'transactions'),
             stripUndefined({
-              ownerId: activeUser.uid,
+              ownerId: activeStoreId || activeUser.uid,
               type: 'expense',
               date: input.payDate,
               amount: netAmount,
@@ -963,7 +1146,7 @@ export function useTomatoStore() {
           await addDoc(
             collection(db, 'transactions'),
             stripUndefined({
-              ownerId: activeUser.uid,
+              ownerId: activeStoreId || activeUser.uid,
               type: 'expense',
               date: entry.payDate,
               amount: entry.netAmount,
@@ -1253,6 +1436,198 @@ export function useTomatoStore() {
     }
   }, [ensureAuthenticated, lang, showToast]);
 
+  const refreshTeam = useCallback(async (): Promise<void> => {
+    if (!user || !activeStoreId || typeof user.getIdToken !== 'function') return;
+    setTeamError(null);
+    setTeamBusy(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch(`/api/stores/${encodeURIComponent(activeStoreId)}/team`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        members?: StoreMember[];
+        invites?: StoreInvite[];
+        role?: StoreRole;
+        error?: string;
+      };
+      if (!res.ok) {
+        setTeamError(data.error || tr(lang, 'Could not load team access.', 'No se pudo cargar el equipo.'));
+        return;
+      }
+      setTeamMembers(Array.isArray(data.members) ? data.members : []);
+      setTeamInvites(Array.isArray(data.invites) ? data.invites : []);
+      if (data.role === 'owner' || data.role === 'partner' || data.role === 'viewer') {
+        setUserRole(data.role);
+      }
+    } catch {
+      setTeamError(tr(lang, 'Network error loading team access.', 'Error de red al cargar el equipo.'));
+    } finally {
+      setTeamBusy(false);
+    }
+  }, [user, activeStoreId, lang]);
+
+  const createStoreInvite = useCallback(
+    async (email: string, role: AssignableRole): Promise<StoreInvite | null> => {
+      if (!user || !activeStoreId || !isOwner || typeof user.getIdToken !== 'function') return null;
+      setTeamError(null);
+      setTeamBusy(true);
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch(`/api/stores/${encodeURIComponent(activeStoreId)}/invites`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ email, role }),
+        });
+        const data = (await res.json().catch(() => ({}))) as StoreInvite & { error?: string };
+        if (!res.ok) {
+          setTeamError(
+            data.error || tr(lang, 'Could not create invitation.', 'No se pudo crear la invitación.')
+          );
+          return null;
+        }
+        setTeamInvites((prev) => [data, ...prev]);
+        showToast(tr(lang, 'Invite link created', 'Enlace de invitación creado'));
+        return data;
+      } catch {
+        setTeamError(tr(lang, 'Network error creating invite.', 'Error de red al crear la invitación.'));
+        return null;
+      } finally {
+        setTeamBusy(false);
+      }
+    },
+    [user, activeStoreId, isOwner, lang, showToast]
+  );
+
+  const revokeStoreInvite = useCallback(
+    async (token: string): Promise<boolean> => {
+      if (!user || !activeStoreId || !isOwner || typeof user.getIdToken !== 'function') return false;
+      setTeamError(null);
+      setTeamBusy(true);
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch(
+          `/api/stores/${encodeURIComponent(activeStoreId)}/invites/${encodeURIComponent(token)}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${idToken}` },
+          }
+        );
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          setTeamError(data.error || tr(lang, 'Could not revoke invite.', 'No se pudo revocar la invitación.'));
+          return false;
+        }
+        setTeamInvites((prev) => prev.filter((inv) => inv.token !== token));
+        showToast(tr(lang, 'Invitation revoked', 'Invitación revocada'));
+        return true;
+      } catch {
+        setTeamError(tr(lang, 'Network error revoking invite.', 'Error de red al revocar la invitación.'));
+        return false;
+      } finally {
+        setTeamBusy(false);
+      }
+    },
+    [user, activeStoreId, isOwner, lang, showToast]
+  );
+
+  const updateMemberRole = useCallback(
+    async (memberUid: string, nextRole: AssignableRole): Promise<boolean> => {
+      if (!user || !activeStoreId || !isOwner || typeof user.getIdToken !== 'function') return false;
+      setTeamError(null);
+      setTeamBusy(true);
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch(
+          `/api/stores/${encodeURIComponent(activeStoreId)}/members/${encodeURIComponent(memberUid)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${idToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ role: nextRole }),
+          }
+        );
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          setTeamError(data.error || tr(lang, 'Could not update role.', 'No se pudo actualizar el rol.'));
+          return false;
+        }
+        setTeamMembers((prev) =>
+          prev.map((m) => (m.uid === memberUid ? { ...m, role: nextRole } : m))
+        );
+        showToast(tr(lang, 'Member role updated', 'Rol actualizado'));
+        return true;
+      } catch {
+        setTeamError(tr(lang, 'Network error updating role.', 'Error de red al actualizar el rol.'));
+        return false;
+      } finally {
+        setTeamBusy(false);
+      }
+    },
+    [user, activeStoreId, isOwner, lang, showToast]
+  );
+
+  const removeStoreMember = useCallback(
+    async (memberUid: string): Promise<boolean> => {
+      if (!user || !activeStoreId || !isOwner || typeof user.getIdToken !== 'function') return false;
+      setTeamError(null);
+      setTeamBusy(true);
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch(
+          `/api/stores/${encodeURIComponent(activeStoreId)}/members/${encodeURIComponent(memberUid)}`,
+          {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${idToken}` },
+          }
+        );
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          setTeamError(data.error || tr(lang, 'Could not remove member.', 'No se pudo quitar el acceso.'));
+          return false;
+        }
+        setTeamMembers((prev) => prev.filter((m) => m.uid !== memberUid));
+        showToast(tr(lang, 'Member access revoked', 'Acceso revocado'));
+        return true;
+      } catch {
+        setTeamError(tr(lang, 'Network error removing member.', 'Error de red al quitar el acceso.'));
+        return false;
+      } finally {
+        setTeamBusy(false);
+      }
+    },
+    [user, activeStoreId, isOwner, lang, showToast]
+  );
+
+  const refreshAdminMetrics = useCallback(async (): Promise<void> => {
+    if (!user || !isSuperAdmin || typeof user.getIdToken !== 'function') return;
+    setAdminError(null);
+    setAdminLoading(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch('/api/admin/metrics', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = (await res.json().catch(() => ({}))) as AdminMetricsSummary & { error?: string };
+      if (!res.ok) {
+        setAdminError(
+          data.error || tr(lang, 'Could not load platform metrics.', 'No se pudieron cargar las métricas.')
+        );
+        return;
+      }
+      setAdminMetrics(data);
+    } catch {
+      setAdminError(tr(lang, 'Network error loading platform metrics.', 'Error de red al cargar métricas.'));
+    } finally {
+      setAdminLoading(false);
+    }
+  }, [user, isSuperAdmin, lang]);
+
   const isDemoMode = !user;
 
   return {
@@ -1261,13 +1636,28 @@ export function useTomatoStore() {
     authBusy,
     authNotice,
     storeError,
+    inviteNotice,
+    hasPendingInvite: Boolean(pendingInviteToken),
     toastMessage,
     isDemoMode,
+    activeStoreId,
+    userRole,
+    isOwner,
+    canEdit,
+    isSuperAdmin,
+    effectiveStoreName,
     seeding,
     purgingSynthetic,
     storeLogoUrl,
     logoBusy,
     logoError,
+    teamMembers,
+    teamInvites,
+    teamBusy,
+    teamError,
+    adminMetrics,
+    adminLoading,
+    adminError,
     profile,
     lang,
     timezone,
@@ -1294,6 +1684,12 @@ export function useTomatoStore() {
     saveProfile,
     uploadStoreLogo,
     removeStoreLogo,
+    refreshTeam,
+    createStoreInvite,
+    revokeStoreInvite,
+    updateMemberRole,
+    removeStoreMember,
+    refreshAdminMetrics,
     saveTransaction,
     deleteTransaction,
     saveAccount,

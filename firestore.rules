@@ -1,20 +1,21 @@
 rules_version = '2';
 
-// Assumed Data Model (per-owner retail finance & admin collections in tomato-db):
-// - /profiles/{userId}: ownerId (== userId, immutable), storeName? (<=120), theme ('system'|'light'|'dark'), language ('en'|'es'), timezone (<=80), fontSize? ('small'|'normal'|'large'|'xlarge'), updatedAt (ISO-8601)
-// - /store_logos/{userId} & /chunks/{chunkId}: server-owned validated image (ownerId, mimeType, sizeBytes <= 1048576, inline dataUrl or <=700k-char base64 chunks, updatedAt)
-// - /transactions/{transactionId}: ownerId (immutable), type ('income'|'expense'), date (YYYY-MM-DD), amount (>0), category (<=60), paymentMethod, description (<=200), contactName? (<=120), reference? (<=80), isSynthetic? (bool), createdAt (ISO-8601, immutable)
-// - /accounts/{accountId}: ownerId (immutable), kind ('receivable'|'payable'), contactName (<=120), concept (<=200), totalAmount (>0), paidAmount (0..totalAmount), dueDate (YYYY-MM-DD), status ('pending'|'partial'|'paid'), notes? (<=300), isSynthetic? (bool), createdAt (ISO-8601, immutable)
-// - /contacts/{contactId}: ownerId (immutable), role ('client'|'supplier'), name (<=120), businessName? (<=120), phone? (<=30), email? (<=120), rfc? (<=20), address? (<=200), notes? (<=300), isSynthetic? (bool), createdAt (ISO-8601, immutable)
-// - /documents/{documentId}: ownerId (immutable), docType ('quote'|'invoice'), folio (<=40), contactName (<=120), issueDate (YYYY-MM-DD), validUntil? (YYYY-MM-DD), status ('draft'|'sent'|'approved'|'paid'|'cancelled'), items (list 1..50), subtotal (>=0), taxRate (0..100), taxAmount (>=0), total (>=0), notes? (<=300), isSynthetic? (bool), createdAt (ISO-8601, immutable)
-// - /products/{productId}: ownerId (immutable), sku (<=40), name (<=120), category (<=60), unit (<=30), costPrice (>=0), salePrice (>=0), stock (>=0), minStock (>=0), supplierName? (<=120), isSynthetic? (bool), createdAt (ISO-8601, immutable)
-// - /employees/{employeeId}: ownerId (immutable), name (<=120), role (<=80), phone? (<=30), payFrequency ('semanal'|'quincenal'|'mensual'), baseSalary (>=0), startDate (YYYY-MM-DD), active (bool), isSynthetic? (bool), createdAt (ISO-8601, immutable)
-// - /payroll/{payrollId}: ownerId (immutable), employeeId (immutable, <=128), employeeName (<=120), payDate (YYYY-MM-DD), periodLabel (<=80), baseAmount (>=0), bonus (>=0), deductions (>=0), netAmount (>=0), status ('pending'|'paid'), notes? (<=200), isSynthetic? (bool), createdAt (ISO-8601, immutable)
+// Assumed Data Model (per-store retail finance & admin collections with RBAC in tomato-db):
+// - /profiles/{userId}: ownerId (== userId, immutable), storeName? (<=120), theme ('system'|'light'|'dark'), language ('en'|'es'), timezone (<=80), fontSize? ('small'|'normal'|'large'|'xlarge'), activeStoreId? (server-managed, immutable from client), lastLoginAt? (server-managed, immutable from client), updatedAt (ISO-8601)
+// - /stores/{storeId}: ownerId (== storeId, immutable), storeName (<=120), timezone (<=80), createdAt (ISO-8601, immutable), updatedAt (ISO-8601)
+// - /stores/{storeId}/members/{memberUid}: server-owned membership doc (uid, email, displayName, role in ['owner'|'partner'|'viewer'], addedBy, addedAt, lastLoginAt, updatedAt)
+// - /store_invites/{token}: server-only invitation tokens (no client read or write)
+// - /store_logos/{storeId} & /chunks/{chunkId}: server-owned validated image (ownerId == storeId, mimeType, sizeBytes <= 1048576, inline dataUrl or <=700k-char base64 chunks, updatedAt)
+// - /transactions, /accounts, /contacts, /documents, /products: scoped by ownerId (== storeId, immutable); members (owner/partner/viewer) read; editors (owner/partner) create/update; owner deletes.
+// - /employees, /payroll: scoped by ownerId (== storeId, immutable); members (owner/partner/viewer) read; owner-only create/update/delete.
 //
-// Access Matrix (strict single-owner isolation):
-// - /profiles/{userId}: get/create/update/delete by owner (userId == request.auth.uid) only; list denied.
-// - /store_logos/{userId}: get by owner only; list/create/update/delete denied from client SDK (written exclusively by server.js via Admin SDK).
-// - All 7 domain collections: get/list/update/delete by owner (resource.data.ownerId == request.auth.uid); create by authenticated owner with full schema validation and immutable ownerId/createdAt.
+// Access Matrix (strict store-scoped RBAC):
+// - /profiles/{userId}: get/create/update/delete by owner (userId == request.auth.uid) only; list denied; activeStoreId & lastLoginAt server-managed.
+// - /stores/{storeId}: get by store members; list & delete denied; create/update by store owner only.
+// - /stores/{storeId}/members/{memberUid}: get/list by store members; all client writes denied (written exclusively by server.js via Admin SDK).
+// - /store_invites/{token}: all client reads and writes denied (server.js Admin SDK only).
+// - /store_logos/{storeId} & /chunks/{chunkId}: read by store members; all client writes denied (server.js Admin SDK only after owner + magic-byte validation).
+// - Super Admin platform metrics are computed exclusively server-side via Admin SDK (/api/admin/metrics); no cross-store client read rules exist.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -26,15 +27,41 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    function isDocOwner() {
-      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    function isStoreOwner(storeId) {
+      return isAuthenticated() && storeId is string && request.auth.uid == storeId;
     }
 
-    function isCreatingOwnDoc() {
+    function hasMemberDoc(storeId) {
+      return isAuthenticated()
+        && storeId is string
+        && exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid));
+    }
+
+    function getMemberRole(storeId) {
+      return get(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)).data.get('role', '');
+    }
+
+    function isStoreMember(storeId) {
+      return isStoreOwner(storeId) || hasMemberDoc(storeId);
+    }
+
+    function isStoreEditor(storeId) {
+      return isStoreOwner(storeId)
+        || (hasMemberDoc(storeId) && getMemberRole(storeId) in ['owner', 'partner']);
+    }
+
+    function isCreatingInEditableStore() {
       return isAuthenticated()
         && 'ownerId' in request.resource.data
         && request.resource.data.ownerId is string
-        && request.resource.data.ownerId == request.auth.uid;
+        && isStoreEditor(request.resource.data.ownerId);
+    }
+
+    function isCreatingInOwnedStore() {
+      return isAuthenticated()
+        && 'ownerId' in request.resource.data
+        && request.resource.data.ownerId is string
+        && isStoreOwner(request.resource.data.ownerId);
     }
 
     function areImmutableFieldsUnchanged(fields) {
@@ -68,19 +95,37 @@ service cloud.firestore {
         && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2}))?$');
     }
 
+    function isOptionalIsoTimestamp(data, field) {
+      return !(field in data) || isIsoTimestampString(data[field]);
+    }
+
     function isFiniteAmount(val, minVal, maxVal) {
       return (val is int || val is float) && val >= minVal && val <= maxVal;
     }
 
     function isValidProfile(data) {
       return data.keys().hasAll(['ownerId', 'theme', 'language', 'timezone', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'storeName', 'theme', 'language', 'timezone', 'fontSize', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'storeName', 'theme', 'language', 'timezone', 'fontSize', 'activeStoreId', 'lastLoginAt', 'updatedAt'
+        ])
         && isNonEmptyString(data.ownerId, 128)
         && isOptionalString(data, 'storeName', 120)
         && data.theme in ['system', 'light', 'dark']
         && data.language in ['en', 'es']
         && isNonEmptyString(data.timezone, 80)
         && (!('fontSize' in data) || data.fontSize in ['small', 'normal', 'large', 'xlarge'])
+        && isOptionalString(data, 'activeStoreId', 128)
+        && isOptionalIsoTimestamp(data, 'lastLoginAt')
+        && isIsoTimestampString(data.updatedAt);
+    }
+
+    function isValidStore(data) {
+      return data.keys().hasAll(['ownerId', 'storeName', 'timezone', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'storeName', 'timezone', 'createdAt', 'updatedAt'])
+        && isNonEmptyString(data.ownerId, 128)
+        && data.storeName is string && data.storeName.size() <= 120
+        && isNonEmptyString(data.timezone, 80)
+        && isIsoTimestampString(data.createdAt)
         && isIsoTimestampString(data.updatedAt);
     }
 
@@ -239,85 +284,109 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isOwner(userId)
         && request.resource.data.ownerId == userId
+        && !('activeStoreId' in request.resource.data)
+        && !('lastLoginAt' in request.resource.data)
         && isValidProfile(request.resource.data);
       allow update: if isOwner(userId)
-        && areImmutableFieldsUnchanged(['ownerId'])
+        && areImmutableFieldsUnchanged(['ownerId', 'activeStoreId', 'lastLoginAt'])
         && isValidProfile(request.resource.data);
-      allow delete: if isOwner(userId);
+      allow delete: if false;
     }
 
-    // Server-owned collection written exclusively by server.js after verifying ID token, size (<=1 MB), and image magic bytes
-    match /store_logos/{userId} {
-      allow get: if isOwner(userId);
+    match /stores/{storeId} {
+      allow get: if isStoreMember(storeId);
+      allow list, delete: if false;
+      allow create: if isStoreOwner(storeId)
+        && request.resource.data.ownerId == storeId
+        && isValidStore(request.resource.data);
+      allow update: if isStoreOwner(storeId)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidStore(request.resource.data);
+
+      // Server-owned membership collection written exclusively by server.js via Admin SDK
+      match /members/{memberUid} {
+        allow get, list: if isStoreMember(storeId);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Server-only invite tokens (no client reads or writes)
+    match /store_invites/{inviteId} {
+      allow read, write: if false;
+    }
+
+    // Server-owned store logo written exclusively by server.js after verifying owner role, size (<=1 MB), and image magic bytes
+    match /store_logos/{storeId} {
+      allow get: if isStoreMember(storeId);
       allow list, create, update, delete: if false;
 
       match /chunks/{chunkId} {
-        allow get, list: if isOwner(userId);
+        allow get, list: if isStoreMember(storeId);
         allow create, update, delete: if false;
       }
     }
 
     match /transactions/{transactionId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc() && isValidTransaction(request.resource.data);
-      allow update: if isDocOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+      allow get, list: if isStoreMember(resource.data.ownerId);
+      allow create: if isCreatingInEditableStore() && isValidTransaction(request.resource.data);
+      allow update: if isStoreEditor(resource.data.ownerId)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'isSynthetic'])
         && isValidTransaction(request.resource.data);
-      allow delete: if isDocOwner();
+      allow delete: if isStoreOwner(resource.data.ownerId);
     }
 
     match /accounts/{accountId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc() && isValidAccount(request.resource.data);
-      allow update: if isDocOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+      allow get, list: if isStoreMember(resource.data.ownerId);
+      allow create: if isCreatingInEditableStore() && isValidAccount(request.resource.data);
+      allow update: if isStoreEditor(resource.data.ownerId)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'isSynthetic'])
         && isValidAccount(request.resource.data);
-      allow delete: if isDocOwner();
+      allow delete: if isStoreOwner(resource.data.ownerId);
     }
 
     match /contacts/{contactId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc() && isValidContact(request.resource.data);
-      allow update: if isDocOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+      allow get, list: if isStoreMember(resource.data.ownerId);
+      allow create: if isCreatingInEditableStore() && isValidContact(request.resource.data);
+      allow update: if isStoreEditor(resource.data.ownerId)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'isSynthetic'])
         && isValidContact(request.resource.data);
-      allow delete: if isDocOwner();
+      allow delete: if isStoreOwner(resource.data.ownerId);
     }
 
     match /documents/{documentId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc() && isValidDocument(request.resource.data);
-      allow update: if isDocOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+      allow get, list: if isStoreMember(resource.data.ownerId);
+      allow create: if isCreatingInEditableStore() && isValidDocument(request.resource.data);
+      allow update: if isStoreEditor(resource.data.ownerId)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'isSynthetic'])
         && isValidDocument(request.resource.data);
-      allow delete: if isDocOwner();
+      allow delete: if isStoreOwner(resource.data.ownerId);
     }
 
     match /products/{productId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc() && isValidProduct(request.resource.data);
-      allow update: if isDocOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+      allow get, list: if isStoreMember(resource.data.ownerId);
+      allow create: if isCreatingInEditableStore() && isValidProduct(request.resource.data);
+      allow update: if isStoreEditor(resource.data.ownerId)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'isSynthetic'])
         && isValidProduct(request.resource.data);
-      allow delete: if isDocOwner();
+      allow delete: if isStoreOwner(resource.data.ownerId);
     }
 
     match /employees/{employeeId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc() && isValidEmployee(request.resource.data);
-      allow update: if isDocOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+      allow get, list: if isStoreMember(resource.data.ownerId);
+      allow create: if isCreatingInOwnedStore() && isValidEmployee(request.resource.data);
+      allow update: if isStoreOwner(resource.data.ownerId)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt', 'isSynthetic'])
         && isValidEmployee(request.resource.data);
-      allow delete: if isDocOwner();
+      allow delete: if isStoreOwner(resource.data.ownerId);
     }
 
     match /payroll/{payrollId} {
-      allow get, list: if isDocOwner();
-      allow create: if isCreatingOwnDoc() && isValidPayrollEntry(request.resource.data);
-      allow update: if isDocOwner()
-        && areImmutableFieldsUnchanged(['ownerId', 'employeeId', 'createdAt'])
+      allow get, list: if isStoreMember(resource.data.ownerId);
+      allow create: if isCreatingInOwnedStore() && isValidPayrollEntry(request.resource.data);
+      allow update: if isStoreOwner(resource.data.ownerId)
+        && areImmutableFieldsUnchanged(['ownerId', 'employeeId', 'createdAt', 'isSynthetic'])
         && isValidPayrollEntry(request.resource.data);
-      allow delete: if isDocOwner();
+      allow delete: if isStoreOwner(resource.data.ownerId);
     }
 
     match /{document=**} {

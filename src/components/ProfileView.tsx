@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type User } from 'firebase/auth';
 import {
   AlertTriangle,
+  Check,
   Clock,
+  Copy,
   Globe,
   ImagePlus,
+  Link2,
   LogIn,
   LogOut,
   Minus,
@@ -12,10 +15,13 @@ import {
   Moon,
   Plus,
   Save,
+  Shield,
   Sparkles,
   Sun,
   Trash2,
   Type,
+  UserPlus,
+  Users,
 } from 'lucide-react';
 import { getBrowserTimezone, tr } from '../i18n';
 import { type SyntheticBreakdown } from '../hooks/useTomatoStore';
@@ -23,7 +29,11 @@ import {
   COMMON_TIMEZONES,
   FONT_SIZE_ORDER,
   type AppLanguage,
+  type AssignableRole,
   type FontSizeMode,
+  type StoreInvite,
+  type StoreMember,
+  type StoreRole,
   type ThemeMode,
   type UserProfile,
 } from '../types';
@@ -33,9 +43,16 @@ interface ProfileViewProps {
   user: User | null;
   authBusy: boolean;
   hideAmounts: boolean;
+  userRole: StoreRole;
+  isSuperAdmin: boolean;
+  effectiveStoreName: string;
   storeLogoUrl: string | null;
   logoBusy: boolean;
   logoError: string | null;
+  teamMembers: StoreMember[];
+  teamInvites: StoreInvite[];
+  teamBusy: boolean;
+  teamError: string | null;
   profile: Omit<UserProfile, 'ownerId' | 'updatedAt'>;
   syntheticBreakdown: SyntheticBreakdown;
   seeding: boolean;
@@ -52,6 +69,11 @@ interface ProfileViewProps {
   }) => Promise<boolean>;
   onUploadLogo: (file: File) => Promise<boolean>;
   onRemoveLogo: () => Promise<boolean>;
+  onRefreshTeam: () => Promise<void>;
+  onCreateInvite: (email: string, role: AssignableRole) => Promise<StoreInvite | null>;
+  onRevokeInvite: (token: string) => Promise<boolean>;
+  onUpdateMemberRole: (memberUid: string, role: AssignableRole) => Promise<boolean>;
+  onRemoveMember: (memberUid: string) => Promise<boolean>;
   onSeedStore: () => Promise<boolean>;
   onDeleteSynthetic: () => Promise<number>;
 }
@@ -72,13 +94,26 @@ function getFontSizeLabel(size: FontSizeMode, lang: AppLanguage): string {
   return (lang === 'es' ? es : en)[size];
 }
 
+function getRoleDisplayLabel(role: StoreRole, lang: AppLanguage): string {
+  if (role === 'owner') return tr(lang, 'Store Owner', 'Propietario');
+  if (role === 'partner') return tr(lang, 'Partner (Editor)', 'Socio (Editor)');
+  return tr(lang, 'Read-only Viewer', 'Solo lectura');
+}
+
 export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
   authBusy,
   hideAmounts,
+  userRole,
+  isSuperAdmin,
+  effectiveStoreName,
   storeLogoUrl,
   logoBusy,
   logoError,
+  teamMembers,
+  teamInvites,
+  teamBusy,
+  teamError,
   profile,
   syntheticBreakdown,
   seeding,
@@ -89,28 +124,44 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onSaveProfile,
   onUploadLogo,
   onRemoveLogo,
+  onRefreshTeam,
+  onCreateInvite,
+  onRevokeInvite,
+  onUpdateMemberRole,
+  onRemoveMember,
   onSeedStore,
   onDeleteSynthetic,
 }) => {
   const lang = profile.language;
+  const isOwner = userRole === 'owner';
   const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const [storeName, setStoreName] = useState(profile.storeName || '');
+  const [storeName, setStoreName] = useState(effectiveStoreName || profile.storeName || '');
   const [theme, setTheme] = useState<ThemeMode>(profile.theme);
   const [language, setLanguage] = useState<AppLanguage>(profile.language);
   const [timezone, setTimezone] = useState<string>(profile.timezone);
   const [fontSize, setFontSize] = useState<FontSizeMode>(profile.fontSize);
   const [saving, setSaving] = useState(false);
 
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState<AssignableRole>('partner');
+  const [copiedToken, setCopiedToken] = useState<string | null>(null);
+
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [confirmInput, setConfirmInput] = useState('');
 
   useEffect(() => {
-    setStoreName(profile.storeName || '');
+    setStoreName(effectiveStoreName || profile.storeName || '');
     setTheme(profile.theme);
     setLanguage(profile.language);
     setTimezone(profile.timezone);
     setFontSize(profile.fontSize);
-  }, [profile]);
+  }, [profile, effectiveStoreName]);
+
+  useEffect(() => {
+    if (user) {
+      void onRefreshTeam();
+    }
+  }, [user, onRefreshTeam]);
 
   const timezoneOptions = useMemo(() => {
     const exists = COMMON_TIMEZONES.some((tz) => tz.value === timezone);
@@ -181,6 +232,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  const handleCreateInviteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    const created = await onCreateInvite(inviteEmail.trim(), inviteRole);
+    if (created) {
+      setInviteEmail('');
+    }
+  };
+
+  const handleCopyInviteLink = async (inv: StoreInvite) => {
+    const fullUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${inv.invitePath}`
+        : inv.invitePath;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setCopiedToken(inv.token);
+      window.setTimeout(() => {
+        setCopiedToken((prev) => (prev === inv.token ? null : prev));
+      }, 2400);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts
+    }
+  };
+
   const confirmKeyword = lang === 'es' ? 'ELIMINAR' : 'DELETE';
 
   const handleConfirmPurge = async (e: React.FormEvent) => {
@@ -220,7 +296,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
         <div className="panel-body">
           {user ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
               <div className="user-avatar" style={{ width: 48, height: 48, fontSize: '1.1rem' }}>
                 {user.photoURL ? (
                   <img src={user.photoURL} alt={user.displayName || 'User'} />
@@ -228,9 +304,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   (user.displayName || user.email || 'T')[0].toUpperCase()
                 )}
               </div>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '1rem' }}>
-                  {user.displayName || tr(lang, 'Store Owner', 'Propietario')}
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <div style={{ fontWeight: 700, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>{user.displayName || tr(lang, 'Store Owner', 'Propietario')}</span>
+                  <span
+                    className={`pill ${
+                      userRole === 'owner'
+                        ? 'pill-neutral'
+                        : userRole === 'partner'
+                          ? 'pill-sage'
+                          : 'pill-amber'
+                    }`}
+                  >
+                    {getRoleDisplayLabel(userRole, lang)}
+                  </span>
+                  {isSuperAdmin && (
+                    <span className="pill pill-crimson" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Shield size={11} /> Super Admin
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>{user.email}</div>
               </div>
@@ -239,8 +331,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div style={{ fontSize: '0.9rem', color: 'var(--ink-secondary)' }}>
               {tr(
                 lang,
-                'You are currently exploring in demo preview mode. You can test theme, font size, language, and timezone live below; click Save settings to sign in and store your preferences.',
-                'Actualmente estás en modo de vista previa. Puedes probar el tema, tamaño de letra, idioma y zona horaria aquí abajo; haz clic en Guardar configuración para iniciar sesión y guardar tus preferencias.'
+                'Sign in with Google to save your preferences.',
+                'Inicia sesión con Google para guardar tus preferencias.'
               )}
             </div>
           )}
@@ -279,6 +371,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 id="profile-store-name"
                 type="text"
                 maxLength={120}
+                disabled={!isOwner}
                 placeholder={tr(lang, 'e.g. Abarrotes La Esperanza', 'Ej. Abarrotes La Esperanza')}
                 value={storeName}
                 onChange={(e) => {
@@ -286,6 +379,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   onPreviewChange({ storeName: e.target.value });
                 }}
               />
+              {!isOwner && (
+                <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                  {tr(lang, 'Managed by the store owner.', 'Administrado por el propietario de la tienda.')}
+                </div>
+              )}
             </div>
 
             <div className="field">
@@ -308,13 +406,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       type="file"
                       accept="image/png,image/jpeg,image/webp,image/gif"
                       style={{ display: 'none' }}
+                      disabled={!isOwner}
                       onChange={handleLogoFileChange}
                     />
                     <button
                       id="btn-upload-logo"
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      disabled={logoBusy}
+                      disabled={logoBusy || !isOwner}
                       onClick={() => logoInputRef.current?.click()}
                     >
                       <ImagePlus size={14} />{' '}
@@ -324,7 +423,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                           ? tr(lang, 'Change logo', 'Cambiar logo')
                           : tr(lang, 'Upload logo', 'Subir logo')}
                     </button>
-                    {storeLogoUrl && (
+                    {storeLogoUrl && isOwner && (
                       <button
                         id="btn-remove-logo"
                         type="button"
@@ -337,11 +436,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     )}
                   </div>
                   <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
-                    {tr(
-                      lang,
-                      'PNG, JPEG, WebP, or GIF · Max 1 MB (server-validated)',
-                      'PNG, JPEG, WebP o GIF · Máx. 1 MB (validado en servidor)'
-                    )}
+                    {isOwner
+                      ? tr(
+                          lang,
+                          'PNG, JPEG, WebP, or GIF · Max 1 MB (server-validated)',
+                          'PNG, JPEG, WebP o GIF · Máx. 1 MB (validado en servidor)'
+                        )
+                      : tr(lang, 'Only the store owner can update the logo.', 'Solo el propietario puede cambiar el logotipo.')}
                   </div>
                 </div>
               </div>
@@ -512,6 +613,206 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </form>
 
+      <div className="panel" id="team-access-panel">
+        <div className="panel-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Users size={18} color="var(--tomato)" />
+            <div>
+              <h2 className="panel-title">
+                {tr(lang, 'Team & Store Access', 'Equipo y acceso a la tienda')}
+              </h2>
+              <div className="panel-subtitle">
+                {isOwner
+                  ? tr(
+                      lang,
+                      'Invite partners or read-only viewers with a one-time link, change roles anytime, or revoke access immediately.',
+                      'Invita socios o usuarios de solo lectura con un enlace único, cambia sus roles en cualquier momento o revoca el acceso al instante.'
+                    )
+                  : tr(
+                      lang,
+                      'Users who currently have access to this store workspace.',
+                      'Usuarios que actualmente tienen acceso a esta tienda.'
+                    )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {teamError && (
+            <div className="banner error" role="alert">
+              <div className="banner-copy">{teamError}</div>
+            </div>
+          )}
+
+          {isOwner && (
+            <form
+              onSubmit={handleCreateInviteSubmit}
+              className="subtle-box"
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <div style={{ fontWeight: 600, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <UserPlus size={15} color="var(--tomato)" />
+                {tr(lang, 'Invite a Partner or Read-only Viewer', 'Invitar a un socio o usuario de solo lectura')}
+              </div>
+              <div className="invite-form-row">
+                <input
+                  id="invite-email-input"
+                  type="email"
+                  required
+                  maxLength={160}
+                  placeholder={tr(lang, 'partner@gmail.com', 'socio@gmail.com')}
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                />
+                <select
+                  id="invite-role-select"
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as AssignableRole)}
+                  aria-label={tr(lang, 'Initial role', 'Rol inicial')}
+                >
+                  <option value="partner">
+                    {tr(lang, 'Partner (Edit operations)', 'Socio (Editar operaciones)')}
+                  </option>
+                  <option value="viewer">
+                    {tr(lang, 'Viewer (Read-only)', 'Solo lectura (Ver reportes)')}
+                  </option>
+                </select>
+                <button
+                  id="btn-create-invite"
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={teamBusy || !inviteEmail.trim()}
+                >
+                  <Link2 size={14} /> {tr(lang, 'Generate invite link', 'Generar enlace')}
+                </button>
+              </div>
+              <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                {tr(
+                  lang,
+                  'The link works once for 7 days and only for the exact Google email entered above. Partners can record/edit daily operations; deletions, payroll, branding, and team access stay Owner-only.',
+                  'El enlace funciona una sola vez durante 7 días y solo para el correo de Google exacto indicado arriba. Los socios pueden registrar/editar operaciones; eliminaciones, nómina, marca y equipo quedan solo para el propietario.'
+                )}
+              </div>
+            </form>
+          )}
+
+          {isOwner && teamInvites.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                {tr(lang, 'Pending Invitations', 'Invitaciones pendientes')} ({teamInvites.length})
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {teamInvites.map((inv) => (
+                  <div key={inv.token} className="team-row">
+                    <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.88rem', wordBreak: 'break-word' }}>
+                        {inv.email}
+                      </div>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+                        {getRoleDisplayLabel(inv.role, lang)} ·{' '}
+                        {tr(lang, 'Expires', 'Expira')}{' '}
+                        {new Date(inv.expiresAt).toLocaleDateString(lang === 'es' ? 'es-MX' : 'en-US')}
+                      </div>
+                    </div>
+                    <div className="toolbar-group">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => handleCopyInviteLink(inv)}
+                      >
+                        {copiedToken === inv.token ? <Check size={14} /> : <Copy size={14} />}{' '}
+                        {copiedToken === inv.token
+                          ? tr(lang, 'Copied!', '¡Copiado!')
+                          : tr(lang, 'Copy link', 'Copiar enlace')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger-ghost btn-sm"
+                        disabled={teamBusy}
+                        onClick={() => onRevokeInvite(inv.token)}
+                      >
+                        <Trash2 size={14} /> {tr(lang, 'Revoke', 'Revocar')}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink-secondary)' }}>
+              {tr(lang, 'Active Members', 'Miembros activos')} ({teamMembers.length})
+            </div>
+            {teamMembers.length === 0 ? (
+              <div style={{ fontSize: '0.86rem', color: 'var(--ink-muted)' }}>
+                {teamBusy
+                  ? tr(lang, 'Loading members…', 'Cargando miembros…')
+                  : tr(lang, 'Only you currently have access to this store.', 'Solo tú tienes acceso actualmente a esta tienda.')}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {teamMembers.map((member) => (
+                  <div key={member.uid} className="team-row">
+                    <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                      <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>
+                        {member.displayName || member.email || member.uid}
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: 'var(--ink-muted)', wordBreak: 'break-word' }}>
+                        {member.email}
+                        {member.lastLoginAt
+                          ? ` · ${tr(lang, 'Last login:', 'Último acceso:')} ${new Date(member.lastLoginAt).toLocaleDateString(lang === 'es' ? 'es-MX' : 'en-US')}`
+                          : ''}
+                      </div>
+                    </div>
+                    <div className="toolbar-group">
+                      {member.role === 'owner' || !isOwner ? (
+                        <span
+                          className={`pill ${
+                            member.role === 'owner'
+                              ? 'pill-neutral'
+                              : member.role === 'partner'
+                                ? 'pill-sage'
+                                : 'pill-amber'
+                          }`}
+                        >
+                          {getRoleDisplayLabel(member.role, lang)}
+                        </span>
+                      ) : (
+                        <>
+                          <select
+                            className="select-inline"
+                            aria-label={`${tr(lang, 'Role for', 'Rol de')} ${member.email}`}
+                            value={member.role}
+                            disabled={teamBusy}
+                            onChange={(e) =>
+                              onUpdateMemberRole(member.uid, e.target.value as AssignableRole)
+                            }
+                          >
+                            <option value="partner">{tr(lang, 'Partner', 'Socio')}</option>
+                            <option value="viewer">{tr(lang, 'Read-only Viewer', 'Solo lectura')}</option>
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn-danger-ghost btn-sm"
+                            disabled={teamBusy}
+                            onClick={() => onRemoveMember(member.uid)}
+                          >
+                            <Trash2 size={14} /> {tr(lang, 'Remove', 'Quitar')}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {isOwner && (
       <div className="panel danger-panel">
         <div className="panel-header danger-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -619,8 +920,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
       </div>
+      )}
 
-      {confirmModalOpen && (
+      {confirmModalOpen && isOwner && (
         <div className="modal-backdrop" onClick={() => setConfirmModalOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">

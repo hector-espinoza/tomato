@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   BarChart3,
@@ -17,6 +17,7 @@ import {
   PanelLeftOpen,
   Plus,
   Settings,
+  Shield,
   Users,
   WalletCards,
   X,
@@ -42,15 +43,27 @@ import { ReportsView } from './components/ReportsView';
 import { ProfileView } from './components/ProfileView';
 import { TransactionModal } from './components/TransactionModal';
 import { LoginWallView } from './components/LoginWallView';
+import { AdminDashboardView } from './components/AdminDashboardView';
 
-const NAV_ITEMS: Array<{
+interface NavItemConfig {
   id: NavSection;
   labelEn: string;
   labelEs: string;
   titleEn: string;
   titleEs: string;
   icon: LucideIcon;
-}> = [
+}
+
+const ADMIN_NAV_ITEM: NavItemConfig = {
+  id: 'admin',
+  labelEn: 'Platform Admin',
+  labelEs: 'Admin Plataforma',
+  titleEn: 'Super Admin Dashboard',
+  titleEs: 'Panel Super Admin',
+  icon: Shield,
+};
+
+const NAV_ITEMS: NavItemConfig[] = [
   {
     id: 'resumen',
     labelEn: 'Overview',
@@ -126,10 +139,24 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [hideAmounts, setHideAmounts] = useState(false);
+  const didAutoLandAdmin = useRef(false);
 
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txDefaultType, setTxDefaultType] = useState<TransactionType>('income');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+
+  // Land Super Admin directly on Platform Admin Dashboard right after login
+  useEffect(() => {
+    if (!store.user) {
+      didAutoLandAdmin.current = false;
+      setSection('resumen');
+      return;
+    }
+    if (store.isSuperAdmin && !didAutoLandAdmin.current) {
+      didAutoLandAdmin.current = true;
+      setSection('admin');
+    }
+  }, [store.user, store.isSuperAdmin]);
 
   useEffect(() => {
     if (!sidebarOpen) return;
@@ -148,17 +175,24 @@ export function App() {
     return { overdueAccounts, lowStock };
   }, [store.accounts, store.products, timezone]);
 
-  const activeNav = NAV_ITEMS.find((n) => n.id === section) || NAV_ITEMS[0];
+  const visibleNavItems = useMemo(
+    () => (store.isSuperAdmin ? [ADMIN_NAV_ITEM, ...NAV_ITEMS] : NAV_ITEMS),
+    [store.isSuperAdmin]
+  );
+
+  const activeNav = visibleNavItems.find((n) => n.id === section) || visibleNavItems[0];
   const embedded = useMemo(() => isEmbeddedPreview(), []);
   const standaloneUrl = useMemo(() => getStandaloneUrl(), []);
 
   const openQuickTx = (defaultType: TransactionType = 'income') => {
+    if (!store.canEdit) return;
     setEditingTx(null);
     setTxDefaultType(defaultType);
     setTxModalOpen(true);
   };
 
   const openEditTx = (tx: Transaction) => {
+    if (!store.canEdit) return;
     setEditingTx(tx);
     setTxDefaultType(tx.type);
     setTxModalOpen(true);
@@ -176,7 +210,7 @@ export function App() {
     }
   };
 
-  const brandDisplayName = store.profile.storeName?.trim() || 'Tomato';
+  const brandDisplayName = store.effectiveStoreName?.trim() || 'Tomato';
 
   if (!store.authReady) {
     return (
@@ -192,6 +226,7 @@ export function App() {
         lang={lang}
         authBusy={store.authBusy}
         authNotice={store.authNotice}
+        hasPendingInvite={store.hasPendingInvite}
         embedded={embedded}
         standaloneUrl={standaloneUrl}
         onLanguageChange={(nextLang) => store.setPreviewPreferences({ language: nextLang })}
@@ -273,7 +308,7 @@ export function App() {
         </div>
 
         <nav className="nav-list">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const badgeVal =
               item.id === 'cuentas'
@@ -316,7 +351,15 @@ export function App() {
                   <div className="user-name">
                     {store.user.displayName || tr(lang, 'Owner', 'Propietario')}
                   </div>
-                  <div className="user-email">{store.user.email}</div>
+                  <div className="user-email">
+                    {store.isSuperAdmin
+                      ? 'Super Admin'
+                      : store.userRole === 'partner'
+                        ? tr(lang, 'Partner', 'Socio')
+                        : store.userRole === 'viewer'
+                          ? tr(lang, 'Read-only', 'Solo lectura')
+                          : store.user.email}
+                  </div>
                 </div>
               </button>
               <button
@@ -374,7 +417,7 @@ export function App() {
           </div>
 
           <div className="topbar-right">
-            {section !== 'perfil' && (
+            {section !== 'perfil' && section !== 'admin' && (
               <div className="month-picker" aria-label={tr(lang, 'Month selector', 'Selector de mes')}>
                 <button
                   title={tr(lang, 'Previous month', 'Mes anterior')}
@@ -441,50 +484,37 @@ export function App() {
               </span>
             </button>
 
-            <button
-              id="btn-quick-transaction"
-              className="btn btn-primary"
-              onClick={() => openQuickTx('income')}
-            >
-              <Plus size={16} /> {tr(lang, 'Transaction', 'Movimiento')}
-            </button>
+            {store.canEdit && section !== 'admin' && (
+              <button
+                id="btn-quick-transaction"
+                className="btn btn-primary"
+                onClick={() => openQuickTx('income')}
+              >
+                <Plus size={16} /> {tr(lang, 'Transaction', 'Movimiento')}
+              </button>
+            )}
           </div>
         </header>
 
         <main className="content-body">
-          {store.isDemoMode && store.authReady && section !== 'perfil' && (
-            <div className="banner demo">
+          {store.userRole === 'viewer' && section !== 'admin' && (
+            <div className="banner demo" data-testid="viewer-readonly-banner">
               <div className="banner-copy">
                 <div>
-                  <strong>{tr(lang, 'Interactive demo preview.', 'Vista de ejemplo interactiva.')}</strong>{' '}
+                  <strong>{tr(lang, 'Read-only access.', 'Acceso de solo lectura.')}</strong>{' '}
                   {tr(
                     lang,
-                    'Explore every module and sign in with Google whenever you are ready to save your real store records privately.',
-                    'Explora todos los módulos y cuando estés listo, inicia sesión con Google para guardar los datos reales de tu tienda de forma privada.'
+                    'You can view all financial dashboards, ledgers, and export reports. Ask the store owner if you need editing permissions.',
+                    'Puedes consultar todos los tableros, movimientos y exportar reportes. Pide al propietario de la tienda si necesitas permisos de edición.'
                   )}
                 </div>
               </div>
-              <div className="banner-actions">
-                <button
-                  id="btn-sign-in-banner"
-                  className="btn btn-primary btn-sm"
-                  disabled={store.authBusy}
-                  onClick={store.handleSignIn}
-                >
-                  <LogIn size={15} /> {tr(lang, 'Sign in with Google', 'Iniciar sesión con Google')}
-                </button>
-                {(embedded || store.authNotice?.needsStandaloneBrowser) && (
-                  <a
-                    href={standaloneUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-secondary btn-sm"
-                  >
-                    <ExternalLink size={14} />{' '}
-                    {tr(lang, 'Open in Browser to Sign In', 'Abrir en navegador para iniciar sesión')}
-                  </a>
-                )}
-              </div>
+            </div>
+          )}
+
+          {store.inviteNotice && (
+            <div className="banner error" role="alert">
+              <div className="banner-copy">{store.inviteNotice}</div>
             </div>
           )}
 
@@ -513,13 +543,24 @@ export function App() {
             </div>
           )}
 
+          {section === 'admin' && store.isSuperAdmin && (
+            <AdminDashboardView
+              lang={lang}
+              timezone={timezone}
+              metrics={store.adminMetrics}
+              loading={store.adminLoading}
+              error={store.adminError}
+              onRefresh={store.refreshAdminMetrics}
+            />
+          )}
+
           {section === 'resumen' && (
             <OverviewView
               lang={lang}
               timezone={timezone}
               hideAmounts={hideAmounts}
               monthKey={monthKey}
-              storeName={store.profile.storeName}
+              storeName={store.effectiveStoreName}
               storeLogoUrl={store.storeLogoUrl}
               transactions={store.transactions}
               accounts={store.accounts}
@@ -564,7 +605,7 @@ export function App() {
               lang={lang}
               timezone={timezone}
               hideAmounts={hideAmounts}
-              storeName={store.profile.storeName}
+              storeName={store.effectiveStoreName}
               storeLogoUrl={store.storeLogoUrl}
               contacts={store.contacts}
               documents={store.documents}
@@ -622,9 +663,16 @@ export function App() {
               user={store.user}
               authBusy={store.authBusy}
               hideAmounts={hideAmounts}
+              userRole={store.userRole}
+              isSuperAdmin={store.isSuperAdmin}
+              effectiveStoreName={store.effectiveStoreName}
               storeLogoUrl={store.storeLogoUrl}
               logoBusy={store.logoBusy}
               logoError={store.logoError}
+              teamMembers={store.teamMembers}
+              teamInvites={store.teamInvites}
+              teamBusy={store.teamBusy}
+              teamError={store.teamError}
               profile={store.profile}
               syntheticBreakdown={store.syntheticBreakdown}
               seeding={store.seeding}
@@ -635,6 +683,11 @@ export function App() {
               onSaveProfile={store.saveProfile}
               onUploadLogo={store.uploadStoreLogo}
               onRemoveLogo={store.removeStoreLogo}
+              onRefreshTeam={store.refreshTeam}
+              onCreateInvite={store.createStoreInvite}
+              onRevokeInvite={store.revokeStoreInvite}
+              onUpdateMemberRole={store.updateMemberRole}
+              onRemoveMember={store.removeStoreMember}
               onSeedStore={store.seedMyStore}
               onDeleteSynthetic={store.deleteAllSyntheticData}
             />

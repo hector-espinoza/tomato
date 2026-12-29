@@ -18,6 +18,7 @@ interface LoginWallViewProps {
   lang: AppLanguage;
   authBusy: boolean;
   authNotice: AuthNotice | null;
+  hasPendingInvite?: boolean;
   embedded: boolean;
   standaloneUrl: string;
   onLanguageChange: (lang: AppLanguage) => void;
@@ -28,6 +29,7 @@ export const LoginWallView: React.FC<LoginWallViewProps> = ({
   lang,
   authBusy,
   authNotice,
+  hasPendingInvite = false,
   embedded,
   standaloneUrl,
   onLanguageChange,
@@ -192,6 +194,22 @@ export const LoginWallView: React.FC<LoginWallViewProps> = ({
                   'Cada cuenta de Google cuenta con su propio espacio aislado.'
                 )}
               </p>
+
+              {hasPendingInvite && (
+                <div
+                  className="banner demo"
+                  style={{ width: '100%', textAlign: 'left', padding: '10px 12px' }}
+                  data-testid="login-wall-invite-banner"
+                >
+                  <div className="banner-copy" style={{ fontSize: '0.84rem' }}>
+                    {tr(
+                      lang,
+                      'You have a store invitation waiting. Sign in with your invited Google email to accept access.',
+                      'Tienes una invitación a una tienda pendiente. Inicia sesión con tu correo de Google invitado para aceptarla.'
+                    )}
+                  </div>
+                </div>
+              )}
 
               {authNotice && (
                 <div className="banner error" role="alert" style={{ width: '100%', textAlign: 'left' }}>

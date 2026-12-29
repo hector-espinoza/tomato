@@ -11,9 +11,56 @@
         "language": { "type": "string", "description": "UI language (en default, es second)", "pattern": "^(en|es)$" },
         "timezone": { "type": "string", "description": "IANA timezone identifier", "maxLength": 80 },
         "fontSize": { "type": "string", "description": "UI font size scale", "pattern": "^(small|normal|large|xlarge)$" },
+        "activeStoreId": { "type": "string", "description": "Server-managed active store ID", "maxLength": 128 },
+        "lastLoginAt": { "type": "string", "description": "Server-managed ISO timestamp of last login", "maxLength": 40 },
         "updatedAt": { "type": "string", "description": "ISO timestamp of last update", "maxLength": 40 }
       },
       "required": ["ownerId", "theme", "language", "timezone", "updatedAt"]
+    },
+    "Store": {
+      "title": "Store Workspace",
+      "description": "Shared retail store workspace metadata owned by ownerId",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Store owner UID (matches storeId)", "maxLength": 128 },
+        "storeName": { "type": "string", "description": "Store or business name", "maxLength": 120 },
+        "timezone": { "type": "string", "description": "Store IANA timezone", "maxLength": 80 },
+        "createdAt": { "type": "string", "description": "ISO creation timestamp", "maxLength": 40 },
+        "updatedAt": { "type": "string", "description": "ISO update timestamp", "maxLength": 40 }
+      },
+      "required": ["ownerId", "storeName", "timezone", "createdAt", "updatedAt"]
+    },
+    "StoreMember": {
+      "title": "Store System User Member",
+      "description": "Server-managed membership record granting owner, partner, or viewer access to a store",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID", "maxLength": 128 },
+        "email": { "type": "string", "description": "Verified Google email", "maxLength": 160 },
+        "displayName": { "type": "string", "description": "Display name", "maxLength": 120 },
+        "role": { "type": "string", "description": "Access role", "pattern": "^(owner|partner|viewer)$" },
+        "addedBy": { "type": "string", "description": "Inviter UID", "maxLength": 128 },
+        "addedAt": { "type": "string", "description": "ISO join timestamp", "maxLength": 40 },
+        "lastLoginAt": { "type": "string", "description": "ISO last login timestamp", "maxLength": 40 },
+        "updatedAt": { "type": "string", "description": "ISO update timestamp", "maxLength": 40 }
+      },
+      "required": ["uid", "email", "role", "addedAt"]
+    },
+    "StoreInvite": {
+      "title": "Store Invitation Token",
+      "description": "Server-only one-time email-locked invitation to join a store as partner or viewer",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "description": "Target store ID", "maxLength": 128 },
+        "storeName": { "type": "string", "description": "Store name snapshot", "maxLength": 120 },
+        "email": { "type": "string", "description": "Invited Google email (lowercased)", "maxLength": 160 },
+        "role": { "type": "string", "description": "Initial role", "pattern": "^(partner|viewer)$" },
+        "status": { "type": "string", "description": "Invite status", "pattern": "^(pending|accepted|revoked)$" },
+        "createdBy": { "type": "string", "description": "Owner UID", "maxLength": 128 },
+        "createdAt": { "type": "string", "description": "ISO creation timestamp", "maxLength": 40 },
+        "expiresAt": { "type": "string", "description": "ISO expiration timestamp", "maxLength": 40 }
+      },
+      "required": ["storeId", "email", "role", "status", "createdBy", "createdAt", "expiresAt"]
     },
     "StoreLogo": {
       "title": "Store Logo Image",
@@ -183,13 +230,25 @@
   "firestore": {
     "/profiles/{userId}": {
       "schema": "UserProfile",
-      "description": "Owner display preferences (theme, language, timezone, fontSize, store name)"
+      "description": "Per-user display preferences (theme, language, timezone, fontSize, activeStoreId, lastLoginAt)"
     },
-    "/store_logos/{userId}": {
+    "/stores/{storeId}": {
+      "schema": "Store",
+      "description": "Shared retail store workspace metadata owned by ownerId"
+    },
+    "/stores/{storeId}/members/{memberUid}": {
+      "schema": "StoreMember",
+      "description": "Server-managed store members and RBAC roles (owner, partner, viewer)"
+    },
+    "/store_invites/{inviteId}": {
+      "schema": "StoreInvite",
+      "description": "Server-only invitation tokens (no client read or write)"
+    },
+    "/store_logos/{storeId}": {
       "schema": "StoreLogo",
-      "description": "Server-validated store logo metadata/inline image per owner (read-only from client)"
+      "description": "Server-validated store logo metadata/inline image per store (read-only from client)"
     },
-    "/store_logos/{userId}/chunks/{chunkId}": {
+    "/store_logos/{storeId}/chunks/{chunkId}": {
       "schema": "StoreLogoChunk",
       "description": "Server-written base64 chunks for store logos larger than ~525 KB raw (read-only from client)"
     },

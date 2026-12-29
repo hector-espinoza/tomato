@@ -9,6 +9,81 @@ export const FONT_SIZE_ORDER: readonly FontSizeMode[] = [
   'xlarge',
 ] as const;
 
+export type StoreRole = 'owner' | 'partner' | 'viewer';
+export type AssignableRole = 'partner' | 'viewer';
+
+export interface StoreMember {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: StoreRole;
+  addedAt: string | null;
+  lastLoginAt: string | null;
+}
+
+export interface StoreInvite {
+  token: string;
+  email: string;
+  role: AssignableRole;
+  createdAt: string;
+  expiresAt: string;
+  invitePath: string;
+}
+
+export interface AdminStoreSummary {
+  storeId: string;
+  storeName: string;
+  ownerEmail: string;
+  ownerName: string;
+  timezone: string;
+  createdAt: string | null;
+  lastLoginAt: string | null;
+  systemUserCount: number;
+  roleCounts: { owner: number; partner: number; viewer: number };
+  totalDocuments: number;
+  docCounts: {
+    transactions: number;
+    accounts: number;
+    contacts: number;
+    documents: number;
+    products: number;
+    employees: number;
+    payroll: number;
+    logoDocs: number;
+  };
+  estimatedBytes: number;
+  freeTierPercent: number;
+  logoSizeBytes: number;
+  syntheticCount: number;
+  pendingInvitesCount: number;
+  members: StoreMember[];
+}
+
+export interface AdminMetricsSummary {
+  generatedAt: string;
+  totals: {
+    registeredStores: number;
+    totalSystemUsers: number;
+    activeUsers24h: number;
+    activeUsers7d: number;
+    totalDocuments: number;
+    totalEstimatedBytes: number;
+    freeTierLimitBytes: number;
+    freeTierUsagePercent: number;
+    pendingInvitesCount: number;
+  };
+  stores: AdminStoreSummary[];
+  recentLogins: Array<{
+    uid: string;
+    email: string;
+    displayName: string;
+    storeId: string;
+    storeName: string;
+    role: StoreRole;
+    lastLoginAt: string | null;
+  }>;
+}
+
 export interface UserProfile {
   ownerId: string;
   storeName?: string;
@@ -16,6 +91,8 @@ export interface UserProfile {
   language: AppLanguage;
   timezone: string;
   fontSize: FontSizeMode;
+  activeStoreId?: string;
+  lastLoginAt?: string;
   updatedAt: string;
 }
 
@@ -152,6 +229,7 @@ export interface PayrollEntry {
 }
 
 export type NavSection =
+  | 'admin'
   | 'resumen'
   | 'caja'
   | 'cuentas'
