@@ -21,6 +21,8 @@ vi.mock('firebase/auth', () => ({
     return () => {};
   }),
   signInWithPopup: mockState.signInWithPopup,
+  signInWithRedirect: vi.fn(() => Promise.resolve()),
+  getRedirectResult: vi.fn(() => Promise.resolve(null)),
   signOut: vi.fn(),
 }));
 

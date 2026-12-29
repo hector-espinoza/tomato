@@ -30,6 +30,14 @@ function loadFirebaseRuntimeConfig() {
       return {
         projectId: parsed.projectId || process.env.GOOGLE_CLOUD_PROJECT || '',
         databaseId: parsed.firestoreDatabaseId || process.env.FIREBASE_DATABASE_ID || 'tomato-db',
+        webConfig: {
+          apiKey: parsed.apiKey || '',
+          appId: parsed.appId || '',
+          authDomain: parsed.authDomain || '',
+          messagingSenderId: parsed.messagingSenderId || '',
+          projectId: parsed.projectId || '',
+          storageBucket: parsed.storageBucket || '',
+        },
       };
     } catch {
       // Fall back to environment variables
@@ -38,6 +46,7 @@ function loadFirebaseRuntimeConfig() {
   return {
     projectId: process.env.FIREBASE_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '',
     databaseId: process.env.FIREBASE_DATABASE_ID || 'tomato-db',
+    webConfig: null,
   };
 }
 
@@ -148,12 +157,12 @@ app.use((req, res, next) => {
   if (!isFirebaseAuthProxy) {
     res.setHeader('Content-Security-Policy', CSP_DIRECTIVES);
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    // Required so Firebase Auth signInWithPopup on the main page can communicate with the OAuth popup
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  // Required so Firebase Auth signInWithPopup can communicate with the OAuth popup
-  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   if (process.env.K_SERVICE) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
@@ -229,7 +238,20 @@ async function proxyFirebaseAuth(req, res) {
 }
 
 app.use('/__/auth', authProxyBodyParser, proxyFirebaseAuth);
-app.get('/__/firebase/init.json', proxyFirebaseAuth);
+app.get('/__/firebase/init.json', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!runtimeConfig.webConfig) {
+    return proxyFirebaseAuth(req, res);
+  }
+  const reqHost = String(req.headers.host || '').split(':')[0].trim().toLowerCase();
+  const effectiveAuthDomain = reqHost.endsWith('.cloud.run')
+    ? reqHost
+    : runtimeConfig.webConfig.authDomain;
+  return res.json({
+    ...runtimeConfig.webConfig,
+    authDomain: effectiveAuthDomain,
+  });
+});
 
 app.use('/api', (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');

@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
+  completeRedirectSignIn,
   db,
   handleFirestoreError,
   OperationType,
@@ -217,6 +218,23 @@ export function useTomatoStore() {
     window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
     }, 3400);
+  }, []);
+
+  // Resolve any pending mobile/fallback redirect sign-in on mount
+  useEffect(() => {
+    let active = true;
+    void completeRedirectSignIn().then((result) => {
+      if (!active) return;
+      if (result.errorMessage) {
+        setAuthNotice({
+          message: result.errorMessage,
+          needsStandaloneBrowser: result.needsStandaloneBrowser,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Auth listener + server session bootstrap (resolves activeStoreId, role, invite redemption, isSuperAdmin)

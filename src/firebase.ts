@@ -1,8 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
   signOut as fbSignOut,
   type User,
 } from 'firebase/auth';
@@ -113,18 +115,49 @@ export function isEmbeddedPreview(): boolean {
   }
 }
 
+export function isMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+}
+
 export interface SignInResult {
   user: User | null;
+  redirecting?: boolean;
   needsStandaloneBrowser?: boolean;
   errorMessage?: string;
 }
 
-const POPUP_FALLBACK_CODES = new Set([
+const POPUP_REDIRECT_FALLBACK_CODES = new Set([
   'auth/popup-blocked',
-  'auth/popup-closed-by-user',
   'auth/cancelled-popup-request',
-  'auth/unauthorized-domain',
 ]);
+
+export async function completeRedirectSignIn(): Promise<SignInResult> {
+  if (typeof getRedirectResult !== 'function') {
+    return { user: null };
+  }
+  try {
+    const result = await getRedirectResult(auth);
+    return { user: result?.user ?? null };
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: string }).code)
+        : '';
+    if (code === 'auth/unauthorized-domain') {
+      return {
+        user: null,
+        needsStandaloneBrowser: true,
+        errorMessage:
+          'This domain is still authorizing. Wait a few seconds and reload, or open the app in a standalone tab.',
+      };
+    }
+    return {
+      user: null,
+      errorMessage: 'Could not complete Google Sign-In. Please try again.',
+    };
+  }
+}
 
 export async function signInWithGoogle(): Promise<SignInResult> {
   const standaloneUrl = new URL(window.location.href);
@@ -134,9 +167,24 @@ export async function signInWithGoogle(): Promise<SignInResult> {
     return { user: null };
   }
 
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const embedded = isEmbeddedPreview();
+
+  // On standalone mobile browsers (Android Chrome, iOS Safari), redirect sign-in avoids lost window.opener / blocked popup failures
+  if (!embedded && isMobileBrowser() && typeof signInWithRedirect === 'function') {
+    try {
+      await signInWithRedirect(auth, provider);
+      return { user: null, redirecting: true };
+    } catch {
+      return {
+        user: null,
+        errorMessage: 'Could not start Google Sign-In. Please try again.',
+      };
+    }
+  }
+
   try {
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
     const credential = await signInWithPopup(auth, provider);
     return { user: credential.user };
   } catch (err: unknown) {
@@ -144,7 +192,28 @@ export async function signInWithGoogle(): Promise<SignInResult> {
       typeof err === 'object' && err !== null && 'code' in err
         ? String((err as { code?: string }).code)
         : '';
-    if (POPUP_FALLBACK_CODES.has(code) || isEmbeddedPreview()) {
+
+    if (
+      !embedded &&
+      POPUP_REDIRECT_FALLBACK_CODES.has(code) &&
+      typeof signInWithRedirect === 'function'
+    ) {
+      try {
+        await signInWithRedirect(auth, provider);
+        return { user: null, redirecting: true };
+      } catch {
+        // Fall through to error message below
+      }
+    }
+
+    if (code === 'auth/popup-closed-by-user' && !embedded) {
+      return {
+        user: null,
+        errorMessage: 'Sign-in window was closed before completing. Tap Sign in with Google to try again.',
+      };
+    }
+
+    if (code === 'auth/unauthorized-domain' || embedded || POPUP_REDIRECT_FALLBACK_CODES.has(code)) {
       return {
         user: null,
         needsStandaloneBrowser: true,
