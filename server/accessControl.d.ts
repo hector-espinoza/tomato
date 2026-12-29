@@ -13,6 +13,17 @@ export function isSuperAdminDecoded(
   decoded: { email?: string; email_verified?: boolean } | null | undefined,
   superAdminEmail: string
 ): boolean;
+export function canDeleteStore(input: {
+  uid?: string | null;
+  storeId?: string | null;
+  decoded?: { email?: string; email_verified?: boolean } | null;
+  superAdminEmail: string;
+}): boolean;
+export function selectPendingInviteForEmail<T extends Record<string, unknown>>(
+  invites: T[],
+  email: string,
+  nowMs?: number
+): T | null;
 export function generateInviteToken(): string;
 export function estimateDocumentBytes(
   collectionPath: string,

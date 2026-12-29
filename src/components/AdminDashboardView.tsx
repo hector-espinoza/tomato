@@ -1,24 +1,29 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Database,
   HardDrive,
   Mail,
   RefreshCw,
   Shield,
   Store,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { tr } from '../i18n';
-import { type AdminMetricsSummary, type AppLanguage, type StoreRole } from '../types';
+import { type AdminMetricsSummary, type AdminStoreSummary, type AppLanguage, type StoreRole } from '../types';
 
 interface AdminDashboardViewProps {
   lang: AppLanguage;
   timezone: string;
+  currentStoreId?: string | null;
   metrics: AdminMetricsSummary | null;
   loading: boolean;
+  deletingStore?: boolean;
   error: string | null;
   onRefresh: () => void;
+  onDeleteStore?: (storeId: string) => Promise<boolean>;
 }
 
 function formatBytes(bytes: number): string {
@@ -54,16 +59,35 @@ function roleLabel(role: StoreRole, lang: AppLanguage): string {
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   lang,
   timezone,
+  currentStoreId,
   metrics,
   loading,
+  deletingStore = false,
   error,
   onRefresh,
+  onDeleteStore,
 }) => {
+  const [targetStore, setTargetStore] = useState<AdminStoreSummary | null>(null);
+  const [confirmInput, setConfirmInput] = useState('');
+
   useEffect(() => {
     if (!metrics && !loading) {
       onRefresh();
     }
   }, [metrics, loading, onRefresh]);
+
+  const confirmKeyword = lang === 'es' ? 'ELIMINAR' : 'DELETE';
+
+  const handleConfirmDeleteStore = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetStore || !onDeleteStore) return;
+    if (confirmInput.trim().toUpperCase() !== confirmKeyword) return;
+    const ok = await onDeleteStore(targetStore.storeId);
+    if (ok) {
+      setTargetStore(null);
+      setConfirmInput('');
+    }
+  };
 
   const usagePct = metrics?.totals.freeTierUsagePercent ?? 0;
   const barWidth = Math.min(100, Math.max(usagePct > 0 ? 1 : 0, usagePct));
@@ -249,6 +273,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <th className="text-right">{tr(lang, 'Records', 'Registros')}</th>
                   <th className="text-right">{tr(lang, 'Logo', 'Logo')}</th>
                   <th className="text-right">{tr(lang, 'Est. Size', 'Tamaño est.')}</th>
+                  {onDeleteStore && (
+                    <th className="text-right">{tr(lang, 'Actions', 'Acciones')}</th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -308,6 +335,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {s.freeTierPercent.toFixed(3)}%
                       </div>
                     </td>
+                    {onDeleteStore && (
+                      <td className="text-right" style={{ whiteSpace: 'nowrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-danger-ghost btn-sm"
+                          disabled={deletingStore}
+                          aria-label={`${tr(lang, 'Delete store', 'Eliminar tienda')} ${s.storeName}`}
+                          onClick={() => {
+                            setConfirmInput('');
+                            setTargetStore(s);
+                          }}
+                        >
+                          <Trash2 size={14} /> {tr(lang, 'Delete', 'Eliminar')}
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -362,7 +405,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     <td>
                       <span
                         className={`pill ${
-                          u.role === 'owner'
+                          u.role === 'owner' || u.role === 'co_owner'
                             ? 'pill-neutral'
                             : u.role === 'partner'
                               ? 'pill-sage'
@@ -382,6 +425,91 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         )}
       </div>
+
+      {targetStore && onDeleteStore && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !deletingStore && setTargetStore(null)}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3 style={{ color: 'var(--crimson)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AlertTriangle size={18} />
+                {tr(lang, 'Delete store permanently?', '¿Eliminar tienda permanentemente?')}
+              </h3>
+              <button
+                className="btn btn-ghost btn-sm"
+                disabled={deletingStore}
+                onClick={() => setTargetStore(null)}
+              >
+                {tr(lang, 'Close', 'Cerrar')}
+              </button>
+            </div>
+            <form onSubmit={handleConfirmDeleteStore}>
+              <div className="modal-body">
+                <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--ink-secondary)' }}>
+                  {tr(
+                    lang,
+                    `You are about to permanently delete "${targetStore.storeName}" (${targetStore.ownerEmail || targetStore.storeId}) including all ${targetStore.totalDocuments.toLocaleString()} record(s), logo, team access, and pending invites. This cannot be undone.`,
+                    `Estás por eliminar permanentemente "${targetStore.storeName}" (${targetStore.ownerEmail || targetStore.storeId}) incluyendo sus ${targetStore.totalDocuments.toLocaleString()} registro(s), logotipo, accesos e invitaciones pendientes. Esto no se puede deshacer.`
+                  )}
+                </p>
+                {currentStoreId && targetStore.storeId === currentStoreId && (
+                  <div className="banner error" role="alert">
+                    <div className="banner-copy">
+                      {tr(
+                        lang,
+                        'Warning: This is your own active store. Deleting it will sign you out immediately.',
+                        'Advertencia: Esta es tu propia tienda activa. Eliminarla cerrará tu sesión inmediatamente.'
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="field">
+                  <label htmlFor="admin-confirm-delete-store-input">
+                    {tr(
+                      lang,
+                      `Type ${confirmKeyword} to confirm:`,
+                      `Escribe ${confirmKeyword} para confirmar:`
+                    )}
+                  </label>
+                  <input
+                    id="admin-confirm-delete-store-input"
+                    type="text"
+                    autoFocus
+                    placeholder={confirmKeyword}
+                    value={confirmInput}
+                    onChange={(e) => setConfirmInput(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="modal-foot">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={deletingStore}
+                  onClick={() => setTargetStore(null)}
+                >
+                  {tr(lang, 'Cancel', 'Cancelar')}
+                </button>
+                <button
+                  id="btn-admin-confirm-delete-store"
+                  type="submit"
+                  className="btn btn-danger"
+                  disabled={
+                    confirmInput.trim().toUpperCase() !== confirmKeyword || deletingStore
+                  }
+                >
+                  <Trash2 size={14} />{' '}
+                  {deletingStore
+                    ? tr(lang, 'Deleting…', 'Eliminando…')
+                    : tr(lang, 'Permanently delete store', 'Eliminar tienda permanentemente')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

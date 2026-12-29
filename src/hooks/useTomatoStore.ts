@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   addDoc,
@@ -56,22 +56,83 @@ import {
 } from '../types';
 
 const INVITE_STORAGE_KEY = 'tomato_invite_token';
+const INVITE_LOCAL_STORAGE_KEY = 'tomato_invite_token_v2';
+const INVITE_LOCAL_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+function isValidInviteToken(token: string): boolean {
+  return /^[a-f0-9]{24,96}$/i.test(token);
+}
+
+function saveStoredInviteToken(token: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(INVITE_STORAGE_KEY, token);
+  } catch {
+    // ignore storage errors
+  }
+  try {
+    window.localStorage.setItem(
+      INVITE_LOCAL_STORAGE_KEY,
+      JSON.stringify({ token, savedAt: Date.now() })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readStoredInviteToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const fromSession = window.sessionStorage.getItem(INVITE_STORAGE_KEY)?.trim() || '';
+    if (isValidInviteToken(fromSession)) return fromSession;
+  } catch {
+    // ignore
+  }
+  try {
+    const raw = window.localStorage.getItem(INVITE_LOCAL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { token?: unknown; savedAt?: unknown };
+      const tok = typeof parsed.token === 'string' ? parsed.token.trim() : '';
+      const savedAt = typeof parsed.savedAt === 'number' ? parsed.savedAt : 0;
+      if (isValidInviteToken(tok) && Date.now() - savedAt <= INVITE_LOCAL_TTL_MS) {
+        return tok;
+      }
+      window.localStorage.removeItem(INVITE_LOCAL_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function clearStoredInviteToken(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    window.localStorage.removeItem(INVITE_LOCAL_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
 
 function readInitialInviteToken(): string | null {
   if (typeof window === 'undefined') return null;
   try {
     const params = new URLSearchParams(window.location.search);
     const fromUrl = params.get('invite')?.trim() || '';
-    if (/^[a-f0-9]{24,96}$/i.test(fromUrl)) {
-      window.sessionStorage.setItem(INVITE_STORAGE_KEY, fromUrl);
+    if (isValidInviteToken(fromUrl)) {
+      saveStoredInviteToken(fromUrl);
       params.delete('invite');
       const nextSearch = params.toString();
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState({}, '', nextUrl);
       return fromUrl;
     }
-    const stored = window.sessionStorage.getItem(INVITE_STORAGE_KEY)?.trim() || '';
-    return /^[a-f0-9]{24,96}$/i.test(stored) ? stored : null;
+    return readStoredInviteToken();
   } catch {
     return null;
   }
@@ -134,6 +195,7 @@ export function useTomatoStore() {
   const [storeLogoUrl, setStoreLogoUrl] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [deletingStore, setDeletingStore] = useState(false);
 
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() =>
     readInitialInviteToken()
@@ -165,9 +227,17 @@ export function useTomatoStore() {
 
   const lang: AppLanguage = profile.language;
   const timezone: string = profile.timezone;
+  const isPrimaryOwner = Boolean(
+    user && activeStoreId && user.uid === activeStoreId && userRole === 'owner'
+  );
   const isOwner = userRole === 'owner' || userRole === 'co_owner';
   const canEdit = userRole === 'owner' || userRole === 'co_owner' || userRole === 'partner';
   const effectiveStoreName = sharedStoreName || profile.storeName || '';
+
+  const langRef = useRef<AppLanguage>(lang);
+  langRef.current = lang;
+  const pendingInviteTokenRef = useRef<string | null>(pendingInviteToken);
+  pendingInviteTokenRef.current = pendingInviteToken;
 
   // Apply color theme (light / dark / system) to root element
   useEffect(() => {
@@ -267,19 +337,15 @@ export function useTomatoStore() {
       }
 
       setAuthNotice(null);
-      // Optimistic default to own store so existing owners and unit tests render immediately
-      setActiveStoreId(currentUser.uid);
-      setUserRole('owner');
 
+      // Unit tests or mock users without getIdToken fall back immediately to owner mode
       if (typeof currentUser.getIdToken !== 'function') {
+        setActiveStoreId(currentUser.uid);
+        setUserRole('owner');
         return;
       }
 
-      const tokenToRedeem =
-        pendingInviteToken ||
-        (typeof window !== 'undefined'
-          ? window.sessionStorage.getItem(INVITE_STORAGE_KEY)
-          : null);
+      const tokenToRedeem = pendingInviteTokenRef.current || readStoredInviteToken();
 
       void currentUser
         .getIdToken()
@@ -294,7 +360,11 @@ export function useTomatoStore() {
           })
         )
         .then(async (res) => {
-          if (!res.ok || cancelled) return;
+          if (cancelled) return;
+          if (!res.ok) {
+            setActiveStoreId((prev) => prev || currentUser.uid);
+            return;
+          }
           const data = (await res.json().catch(() => null)) as {
             storeId?: string;
             role?: StoreRole;
@@ -303,19 +373,20 @@ export function useTomatoStore() {
             inviteAccepted?: boolean;
             inviteError?: string | null;
           } | null;
-          if (!data || cancelled) return;
+          if (!data || cancelled) {
+            setActiveStoreId((prev) => prev || currentUser.uid);
+            return;
+          }
 
-          if (tokenToRedeem) {
-            try {
-              window.sessionStorage.removeItem(INVITE_STORAGE_KEY);
-            } catch {
-              // ignore storage errors
-            }
+          if (tokenToRedeem || data.inviteAccepted) {
+            clearStoredInviteToken();
             setPendingInviteToken(null);
           }
 
           if (typeof data.storeId === 'string' && data.storeId) {
             setActiveStoreId(data.storeId);
+          } else {
+            setActiveStoreId(currentUser.uid);
           }
           if (
             data.role === 'owner' ||
@@ -330,15 +401,16 @@ export function useTomatoStore() {
             setSharedStoreName(data.storeName.trim());
           }
           if (data.inviteAccepted) {
+            const activeLang = langRef.current;
             const joinedRoleLabel =
               data.role === 'co_owner'
-                ? tr(lang, 'Co-Owner', 'Copropietario')
+                ? tr(activeLang, 'Co-Owner', 'Copropietario')
                 : data.role === 'partner'
-                  ? tr(lang, 'Partner', 'Socio')
-                  : tr(lang, 'Viewer', 'Solo lectura');
+                  ? tr(activeLang, 'Partner', 'Socio')
+                  : tr(activeLang, 'Viewer', 'Solo lectura');
             showToast(
               tr(
-                lang,
+                activeLang,
                 `Joined store workspace as ${joinedRoleLabel}`,
                 `Te uniste a la tienda como ${joinedRoleLabel}`
               )
@@ -349,6 +421,10 @@ export function useTomatoStore() {
         })
         .catch(() => {
           // Offline / local Vite dev without Express server falls back cleanly to owner mode
+          if (!cancelled) {
+            setActiveStoreId((prev) => prev || currentUser.uid);
+            setUserRole('owner');
+          }
         });
     });
 
@@ -356,7 +432,7 @@ export function useTomatoStore() {
       cancelled = true;
       unsubAuth();
     };
-  }, [lang, pendingInviteToken, showToast]);
+  }, [showToast]);
 
   // Firestore real-time subscriptions scoped to the user's activeStoreId
   useEffect(() => {
@@ -1662,6 +1738,67 @@ export function useTomatoStore() {
     }
   }, [user, isSuperAdmin, lang]);
 
+  const deleteStore = useCallback(
+    async (targetStoreId?: string): Promise<boolean> => {
+      if (!user || typeof user.getIdToken !== 'function') return false;
+      const storeIdToDelete = (targetStoreId || activeStoreId || '').trim();
+      if (!storeIdToDelete) return false;
+      const allowed = isSuperAdmin || (user.uid === storeIdToDelete && userRole === 'owner');
+      if (!allowed) return false;
+
+      setDeletingStore(true);
+      setStoreError(null);
+      setAdminError(null);
+      try {
+        const idToken = await user.getIdToken();
+        const res = await fetch(`/api/stores/${encodeURIComponent(storeIdToDelete)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          const msg =
+            data.error ||
+            tr(lang, 'Could not delete the store.', 'No se pudo eliminar la tienda.');
+          if (targetStoreId && targetStoreId !== activeStoreId) {
+            setAdminError(msg);
+          } else {
+            setStoreError(msg);
+          }
+          return false;
+        }
+
+        if (storeIdToDelete === activeStoreId) {
+          await signOutUser();
+          showToast(
+            tr(lang, 'Store permanently deleted', 'Tienda eliminada permanentemente')
+          );
+        } else {
+          await refreshAdminMetrics();
+          showToast(
+            tr(lang, 'Store permanently deleted', 'Tienda eliminada permanentemente')
+          );
+        }
+        return true;
+      } catch {
+        const msg = tr(
+          lang,
+          'Network error deleting store. Please try again.',
+          'Error de red al eliminar la tienda.'
+        );
+        if (targetStoreId && targetStoreId !== activeStoreId) {
+          setAdminError(msg);
+        } else {
+          setStoreError(msg);
+        }
+        return false;
+      } finally {
+        setDeletingStore(false);
+      }
+    },
+    [user, activeStoreId, isSuperAdmin, userRole, lang, showToast, refreshAdminMetrics]
+  );
+
   const isDemoMode = !user;
 
   return {
@@ -1676,12 +1813,14 @@ export function useTomatoStore() {
     isDemoMode,
     activeStoreId,
     userRole,
+    isPrimaryOwner,
     isOwner,
     canEdit,
     isSuperAdmin,
     effectiveStoreName,
     seeding,
     purgingSynthetic,
+    deletingStore,
     storeLogoUrl,
     logoBusy,
     logoError,
@@ -1724,6 +1863,7 @@ export function useTomatoStore() {
     updateMemberRole,
     removeStoreMember,
     refreshAdminMetrics,
+    deleteStore,
     saveTransaction,
     deleteTransaction,
     saveAccount,

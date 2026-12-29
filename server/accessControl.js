@@ -40,6 +40,40 @@ export function isSuperAdminDecoded(decoded, superAdminEmail) {
   return normalizeEmail(decoded.email) === configured;
 }
 
+/**
+ * Strictly restricts whole-store deletion to the primary store owner (uid === storeId)
+ * or the configured Super Admin (verified email). Co-owners, partners, and viewers are excluded.
+ */
+export function canDeleteStore({ uid, storeId, decoded, superAdminEmail }) {
+  const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+  const cleanStoreId = typeof storeId === 'string' ? storeId.trim() : '';
+  if (!cleanUid || !cleanStoreId) return false;
+  if (cleanUid === cleanStoreId) return true;
+  return isSuperAdminDecoded(decoded, superAdminEmail);
+}
+
+/**
+ * Picks the newest non-expired pending invitation matching a verified Google email.
+ */
+export function selectPendingInviteForEmail(invites, email, nowMs = Date.now()) {
+  const target = normalizeEmail(email);
+  if (!target || !Array.isArray(invites)) return null;
+  const candidates = invites.filter((inv) => {
+    if (!inv || inv.status !== 'pending') return false;
+    if (normalizeEmail(inv.email) !== target) return false;
+    if (!isAssignableRole(inv.role)) return false;
+    if (typeof inv.storeId !== 'string' || !inv.storeId.trim()) return false;
+    if (inv.expiresAt) {
+      const exp = Date.parse(inv.expiresAt);
+      if (!Number.isNaN(exp) && exp <= nowMs) return false;
+    }
+    return true;
+  });
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  return candidates[0];
+}
+
 export function generateInviteToken() {
   return crypto.randomBytes(24).toString('hex');
 }
@@ -150,7 +184,11 @@ export function summarizeAdminMetrics({
 
   for (const p of profiles) {
     if (!p || !p.id) continue;
-    const storeId = typeof p.activeStoreId === 'string' && p.activeStoreId ? p.activeStoreId : p.id;
+    const rawActive = typeof p.activeStoreId === 'string' && p.activeStoreId.trim() ? p.activeStoreId.trim() : '';
+    if (p.storeDeleted === true && (!rawActive || !storeMap.has(rawActive))) {
+      continue;
+    }
+    const storeId = rawActive || p.id;
     const entry = ensureStore(storeId);
     entry.estimatedBytes += estimateDocumentBytes('profiles', p.id, p);
     entry.totalDocuments += 1;

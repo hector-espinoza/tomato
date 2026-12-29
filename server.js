@@ -10,12 +10,14 @@ import {
   ALL_STORE_ROLES,
   DOMAIN_COLLECTIONS,
   INVITE_TTL_MS,
+  canDeleteStore,
   generateInviteToken,
   isAssignableRole,
   isStoreAdminRole,
   isSuperAdminDecoded,
   isValidEmail,
   normalizeEmail,
+  selectPendingInviteForEmail,
   summarizeAdminMetrics,
 } from './server/accessControl.js';
 
@@ -111,6 +113,129 @@ async function resolveActiveStoreForUser(uid) {
     return { storeId: candidateStoreId, role, profileData };
   }
   return { storeId: uid, role: 'owner', profileData };
+}
+
+async function commitDeleteRefs(refs) {
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < refs.length; i += CHUNK_SIZE) {
+    const batch = adminDb.batch();
+    for (const ref of refs.slice(i, i + CHUNK_SIZE)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+  return refs.length;
+}
+
+/**
+ * Checks whether stores/{uid} is an empty auto-provisioned personal store
+ * (0 domain docs, no logo, no other members, no pending outgoing invites).
+ */
+async function isEmptyGhostStore(uid) {
+  if (!uid) return false;
+  const storeRef = adminDb.collection('stores').doc(uid);
+  const storeSnap = await storeRef.get();
+  if (!storeSnap.exists) return true;
+
+  const [membersSnap, logoSnap, invitesSnap, ...domainChecks] = await Promise.all([
+    storeRef.collection('members').get(),
+    adminDb.collection('store_logos').doc(uid).get(),
+    adminDb.collection('store_invites').where('storeId', '==', uid).get(),
+    ...DOMAIN_COLLECTIONS.map((col) =>
+      adminDb.collection(col).where('ownerId', '==', uid).limit(1).get()
+    ),
+  ]);
+
+  const hasOtherMembers = membersSnap.docs.some((d) => d.id !== uid);
+  if (hasOtherMembers) return false;
+  if (logoSnap.exists) return false;
+  const hasPendingOutgoing = invitesSnap.docs.some((d) => d.data()?.status === 'pending');
+  if (hasPendingOutgoing) return false;
+  const hasDomainData = domainChecks.some((snap) => !snap.empty);
+  if (hasDomainData) return false;
+
+  return true;
+}
+
+async function redeemInviteForUser({ inviteRef, inv, uid, email, displayName, nowIso }) {
+  const targetStoreRef = adminDb.collection('stores').doc(inv.storeId);
+  const targetStoreSnap = await targetStoreRef.get();
+  if (!targetStoreSnap.exists) {
+    return { ok: false, error: 'The store for this invitation no longer exists.' };
+  }
+
+  const memberRef = targetStoreRef.collection('members').doc(uid);
+  const profileRef = adminDb.collection('profiles').doc(uid);
+
+  // Also mark any duplicate pending invites for the same (storeId, email) as accepted
+  const sameStoreInvitesSnap = await adminDb
+    .collection('store_invites')
+    .where('storeId', '==', inv.storeId)
+    .get();
+  const extraPendingRefs = sameStoreInvitesSnap.docs
+    .filter((d) => {
+      if (d.id === inviteRef.id) return false;
+      const data = d.data();
+      return data?.status === 'pending' && normalizeEmail(data?.email) === email;
+    })
+    .map((d) => d.ref);
+
+  const shouldRemoveGhostStore =
+    uid !== inv.storeId && (await isEmptyGhostStore(uid));
+  let ghostStoreRef = null;
+  let ghostMemberRef = null;
+  if (shouldRemoveGhostStore) {
+    const candidateRef = adminDb.collection('stores').doc(uid);
+    const candidateSnap = await candidateRef.get();
+    if (candidateSnap.exists) {
+      ghostStoreRef = candidateRef;
+      ghostMemberRef = candidateRef.collection('members').doc(uid);
+    }
+  }
+
+  const batch = adminDb.batch();
+  batch.set(
+    memberRef,
+    {
+      uid,
+      email,
+      displayName,
+      role: inv.role,
+      addedBy: inv.createdBy || inv.storeId,
+      addedAt: nowIso,
+      lastLoginAt: nowIso,
+      updatedAt: nowIso,
+    },
+    { merge: true }
+  );
+  batch.set(
+    profileRef,
+    {
+      ownerId: uid,
+      activeStoreId: inv.storeId,
+      storeDeleted: false,
+      lastLoginAt: nowIso,
+      updatedAt: nowIso,
+    },
+    { merge: true }
+  );
+  batch.update(inviteRef, {
+    status: 'accepted',
+    acceptedBy: uid,
+    acceptedAt: nowIso,
+  });
+  for (const extraRef of extraPendingRefs) {
+    batch.update(extraRef, {
+      status: 'accepted',
+      acceptedBy: uid,
+      acceptedAt: nowIso,
+    });
+  }
+  if (ghostMemberRef) batch.delete(ghostMemberRef);
+  if (ghostStoreRef) batch.delete(ghostStoreRef);
+
+  await batch.commit();
+  return { ok: true, storeId: inv.storeId, role: inv.role };
 }
 
 const app = express();
@@ -284,7 +409,7 @@ function requireSuperAdminMiddleware(_req, res, next) {
   return next();
 }
 
-// Bootstrap authenticated session: resolves active store, redeems optional invite, tracks lastLoginAt, checks Super Admin
+// Bootstrap authenticated session: resolves active store, redeems explicit or email-matched invite, tracks lastLoginAt, checks Super Admin
 app.post('/api/session/bootstrap', requireAuthMiddleware, jsonParser, async (req, res) => {
   const decoded = res.locals.decoded;
   const uid = decoded.uid;
@@ -300,7 +425,7 @@ app.post('/api/session/bootstrap', requireAuthMiddleware, jsonParser, async (req
   let activeRole = null;
 
   try {
-    // 1. Attempt invite redemption if an invite token was supplied
+    // 1a. Attempt explicit invite redemption if an invite token was supplied
     if (rawInviteToken) {
       if (!/^[a-f0-9]{24,96}$/i.test(rawInviteToken)) {
         inviteError = 'Invalid invitation link.';
@@ -312,7 +437,14 @@ app.post('/api/session/bootstrap', requireAuthMiddleware, jsonParser, async (req
         } else {
           const inv = inviteSnap.data();
           const expired = inv.expiresAt && Date.parse(inv.expiresAt) <= Date.now();
-          if (inv.status !== 'pending') {
+          if (inv.status === 'accepted' && inv.acceptedBy === uid) {
+            // Idempotent reload of an already-accepted invite link by the same user
+            const existingRole = await resolveMemberRole(inv.storeId, uid);
+            if (existingRole) {
+              activeStoreId = inv.storeId;
+              activeRole = existingRole;
+            }
+          } else if (inv.status !== 'pending') {
             inviteError = 'This invitation has already been used or revoked.';
           } else if (expired) {
             inviteError = 'This invitation link has expired. Ask the store owner for a new link.';
@@ -323,43 +455,60 @@ app.post('/api/session/bootstrap', requireAuthMiddleware, jsonParser, async (req
           } else if (!isAssignableRole(inv.role) || typeof inv.storeId !== 'string' || !inv.storeId) {
             inviteError = 'Invalid invitation configuration.';
           } else {
-            const targetStoreRef = adminDb.collection('stores').doc(inv.storeId);
-            const memberRef = targetStoreRef.collection('members').doc(uid);
-            const profileRef = adminDb.collection('profiles').doc(uid);
-            const batch = adminDb.batch();
-            batch.set(
-              memberRef,
-              {
+            const redeemed = await redeemInviteForUser({
+              inviteRef,
+              inv,
+              uid,
+              email,
+              displayName,
+              nowIso,
+            });
+            if (!redeemed.ok) {
+              inviteError = redeemed.error;
+            } else {
+              activeStoreId = redeemed.storeId;
+              activeRole = redeemed.role;
+              inviteAccepted = true;
+            }
+          }
+        }
+      }
+    }
+
+    // 1b. Verified-email fallback: if no explicit token succeeded (e.g. mobile OAuth redirect or tab switch lost ?invite=),
+    // automatically match a pending non-expired invite for this verified email unless the user already has a populated or shared store.
+    if (!activeStoreId && !inviteError && decoded.email_verified === true && email) {
+      const preResolved = await resolveActiveStoreForUser(uid);
+      const alreadyInSharedStore = preResolved.storeId !== uid && Boolean(preResolved.role);
+      if (!alreadyInSharedStore) {
+        const emailInvitesSnap = await adminDb
+          .collection('store_invites')
+          .where('email', '==', email)
+          .get();
+        if (!emailInvitesSnap.empty) {
+          const candidateList = emailInvitesSnap.docs.map((d) => ({
+            id: d.id,
+            ref: d.ref,
+            ...d.data(),
+          }));
+          const bestInvite = selectPendingInviteForEmail(candidateList, email);
+          if (bestInvite && bestInvite.storeId !== uid) {
+            const canAutoJoin = await isEmptyGhostStore(uid);
+            if (canAutoJoin) {
+              const redeemed = await redeemInviteForUser({
+                inviteRef: bestInvite.ref,
+                inv: bestInvite,
                 uid,
                 email,
                 displayName,
-                role: inv.role,
-                addedBy: inv.createdBy || inv.storeId,
-                addedAt: nowIso,
-                lastLoginAt: nowIso,
-                updatedAt: nowIso,
-              },
-              { merge: true }
-            );
-            batch.set(
-              profileRef,
-              {
-                ownerId: uid,
-                activeStoreId: inv.storeId,
-                lastLoginAt: nowIso,
-                updatedAt: nowIso,
-              },
-              { merge: true }
-            );
-            batch.update(inviteRef, {
-              status: 'accepted',
-              acceptedBy: uid,
-              acceptedAt: nowIso,
-            });
-            await batch.commit();
-            activeStoreId = inv.storeId;
-            activeRole = inv.role;
-            inviteAccepted = true;
+                nowIso,
+              });
+              if (redeemed.ok) {
+                activeStoreId = redeemed.storeId;
+                activeRole = redeemed.role;
+                inviteAccepted = true;
+              }
+            }
           }
         }
       }
@@ -430,6 +579,7 @@ app.post('/api/session/bootstrap', requireAuthMiddleware, jsonParser, async (req
           timezone: existingProfile.timezone || 'America/Mexico_City',
           fontSize: existingProfile.fontSize || 'normal',
           activeStoreId,
+          storeDeleted: false,
           lastLoginAt: nowIso,
           updatedAt: existingProfile.updatedAt || nowIso,
         },
@@ -494,6 +644,10 @@ app.get('/api/stores/:storeId/team', requireAuthMiddleware, async (req, res) => 
         return (rank[a.role] ?? 9) - (rank[b.role] ?? 9) || a.email.localeCompare(b.email);
       });
 
+    const activeMemberEmails = new Set(
+      members.map((m) => normalizeEmail(m.email)).filter(Boolean)
+    );
+
     let invites = [];
     if (isStoreAdminRole(role)) {
       const invitesSnap = await adminDb
@@ -503,7 +657,12 @@ app.get('/api/stores/:storeId/team', requireAuthMiddleware, async (req, res) => 
       const nowMs = Date.now();
       invites = invitesSnap.docs
         .map((d) => ({ token: d.id, ...d.data() }))
-        .filter((inv) => inv.status === 'pending' && (!inv.expiresAt || Date.parse(inv.expiresAt) > nowMs))
+        .filter(
+          (inv) =>
+            inv.status === 'pending' &&
+            (!inv.expiresAt || Date.parse(inv.expiresAt) > nowMs) &&
+            !activeMemberEmails.has(normalizeEmail(inv.email))
+        )
         .map((inv) => ({
           token: inv.token,
           email: inv.email,
@@ -707,6 +866,105 @@ app.delete('/api/stores/:storeId/members/:memberUid', requireAuthMiddleware, asy
   } catch (err) {
     console.error('Failed to remove store member:', err);
     return res.status(500).json({ error: 'Failed to remove member.' });
+  }
+});
+
+// Permanently delete an entire store and all associated records (STRICTLY Primary Store Owner or Super Admin only; co_owner excluded)
+app.delete('/api/stores/:storeId', requireAuthMiddleware, async (req, res) => {
+  const decoded = res.locals.decoded;
+  const uid = res.locals.uid;
+  const storeId = String(req.params.storeId || '').trim();
+
+  if (!storeId) {
+    return res.status(400).json({ error: 'Missing store ID.' });
+  }
+
+  if (!canDeleteStore({ uid, storeId, decoded, superAdminEmail: SUPER_ADMIN_EMAIL })) {
+    return res.status(403).json({
+      error: 'Only the primary store owner or Super Admin can delete an entire store.',
+    });
+  }
+
+  try {
+    const storeRef = adminDb.collection('stores').doc(storeId);
+    const logoRef = adminDb.collection('store_logos').doc(storeId);
+    const ownerProfileRef = adminDb.collection('profiles').doc(storeId);
+
+    const [
+      storeSnap,
+      membersSnap,
+      logoSnap,
+      logoChunksSnap,
+      invitesSnap,
+      linkedProfilesSnap,
+      ownerProfileSnap,
+      ...domainSnaps
+    ] = await Promise.all([
+      storeRef.get(),
+      storeRef.collection('members').get(),
+      logoRef.get(),
+      logoRef.collection('chunks').get(),
+      adminDb.collection('store_invites').where('storeId', '==', storeId).get(),
+      adminDb.collection('profiles').where('activeStoreId', '==', storeId).get(),
+      ownerProfileRef.get(),
+      ...DOMAIN_COLLECTIONS.map((col) =>
+        adminDb.collection(col).where('ownerId', '==', storeId).get()
+      ),
+    ]);
+
+    const deleteRefs = [];
+    for (const snap of domainSnaps) {
+      snap.forEach((d) => deleteRefs.push(d.ref));
+    }
+    logoChunksSnap.forEach((d) => deleteRefs.push(d.ref));
+    if (logoSnap.exists) deleteRefs.push(logoRef);
+    invitesSnap.forEach((d) => deleteRefs.push(d.ref));
+    membersSnap.forEach((d) => deleteRefs.push(d.ref));
+    if (storeSnap.exists) deleteRefs.push(storeRef);
+
+    const ownerActiveStoreId = ownerProfileSnap.exists
+      ? String(ownerProfileSnap.data()?.activeStoreId || '').trim()
+      : '';
+    if (ownerProfileSnap.exists && (!ownerActiveStoreId || ownerActiveStoreId === storeId)) {
+      deleteRefs.push(ownerProfileRef);
+    }
+
+    const deletedDocuments = await commitDeleteRefs(deleteRefs);
+
+    // Reset activeStoreId for any other members whose profile pointed to this store
+    const affectedMemberUids = new Set();
+    membersSnap.forEach((d) => {
+      if (d.id !== storeId) affectedMemberUids.add(d.id);
+    });
+    linkedProfilesSnap.forEach((d) => {
+      if (d.id !== storeId) affectedMemberUids.add(d.id);
+    });
+
+    if (affectedMemberUids.size > 0) {
+      const nowIso = new Date().toISOString();
+      const memberUidList = Array.from(affectedMemberUids);
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < memberUidList.length; i += CHUNK_SIZE) {
+        const batch = adminDb.batch();
+        for (const memberUid of memberUidList.slice(i, i + CHUNK_SIZE)) {
+          batch.set(
+            adminDb.collection('profiles').doc(memberUid),
+            {
+              activeStoreId: '',
+              storeDeleted: true,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+        }
+        await batch.commit();
+      }
+    }
+
+    return res.json({ deleted: true, storeId, deletedDocuments });
+  } catch (err) {
+    console.error('Failed to delete store:', err);
+    return res.status(500).json({ error: 'Failed to permanently delete store.' });
   }
 });
 

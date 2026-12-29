@@ -549,10 +549,13 @@ export function App() {
             <AdminDashboardView
               lang={lang}
               timezone={timezone}
+              currentStoreId={store.activeStoreId}
               metrics={store.adminMetrics}
               loading={store.adminLoading}
+              deletingStore={store.deletingStore}
               error={store.adminError}
               onRefresh={store.refreshAdminMetrics}
+              onDeleteStore={store.deleteStore}
             />
           )}
 
@@ -666,6 +669,7 @@ export function App() {
               authBusy={store.authBusy}
               hideAmounts={hideAmounts}
               userRole={store.userRole}
+              isPrimaryOwner={store.isPrimaryOwner}
               isSuperAdmin={store.isSuperAdmin}
               effectiveStoreName={store.effectiveStoreName}
               storeLogoUrl={store.storeLogoUrl}
@@ -679,6 +683,7 @@ export function App() {
               syntheticBreakdown={store.syntheticBreakdown}
               seeding={store.seeding}
               purgingSynthetic={store.purgingSynthetic}
+              deletingStore={store.deletingStore}
               onSignIn={store.handleSignIn}
               onSignOut={store.handleSignOut}
               onPreviewChange={store.setPreviewPreferences}
@@ -692,6 +697,7 @@ export function App() {
               onRemoveMember={store.removeStoreMember}
               onSeedStore={store.seedMyStore}
               onDeleteSynthetic={store.deleteAllSyntheticData}
+              onDeleteStore={() => store.deleteStore()}
             />
           )}
         </main>

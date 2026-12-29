@@ -14,6 +14,7 @@ import {
   Monitor,
   Moon,
   Plus,
+  RefreshCw,
   Save,
   Shield,
   Sparkles,
@@ -44,6 +45,7 @@ interface ProfileViewProps {
   authBusy: boolean;
   hideAmounts: boolean;
   userRole: StoreRole;
+  isPrimaryOwner: boolean;
   isSuperAdmin: boolean;
   effectiveStoreName: string;
   storeLogoUrl: string | null;
@@ -57,6 +59,7 @@ interface ProfileViewProps {
   syntheticBreakdown: SyntheticBreakdown;
   seeding: boolean;
   purgingSynthetic: boolean;
+  deletingStore: boolean;
   onSignIn: () => void;
   onSignOut: () => void;
   onPreviewChange: (patch: Partial<Omit<UserProfile, 'ownerId' | 'updatedAt'>>) => void;
@@ -76,6 +79,7 @@ interface ProfileViewProps {
   onRemoveMember: (memberUid: string) => Promise<boolean>;
   onSeedStore: () => Promise<boolean>;
   onDeleteSynthetic: () => Promise<number>;
+  onDeleteStore: () => Promise<boolean>;
 }
 
 function getFontSizeLabel(size: FontSizeMode, lang: AppLanguage): string {
@@ -106,6 +110,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   authBusy,
   hideAmounts,
   userRole,
+  isPrimaryOwner,
   isSuperAdmin,
   effectiveStoreName,
   storeLogoUrl,
@@ -119,6 +124,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   syntheticBreakdown,
   seeding,
   purgingSynthetic,
+  deletingStore,
   onSignIn,
   onSignOut,
   onPreviewChange,
@@ -132,6 +138,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onRemoveMember,
   onSeedStore,
   onDeleteSynthetic,
+  onDeleteStore,
 }) => {
   const lang = profile.language;
   const isOwner = userRole === 'owner' || userRole === 'co_owner';
@@ -149,6 +156,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [confirmInput, setConfirmInput] = useState('');
+  const [deleteStoreModalOpen, setDeleteStoreModalOpen] = useState(false);
+  const [deleteStoreInput, setDeleteStoreInput] = useState('');
 
   useEffect(() => {
     setStoreName(effectiveStoreName || profile.storeName || '');
@@ -259,6 +268,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const confirmKeyword = lang === 'es' ? 'ELIMINAR' : 'DELETE';
+  const deleteStoreKeyword = lang === 'es' ? 'ELIMINAR TIENDA' : 'DELETE STORE';
 
   const handleConfirmPurge = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -266,6 +276,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     await onDeleteSynthetic();
     setConfirmInput('');
     setConfirmModalOpen(false);
+  };
+
+  const handleConfirmDeleteStore = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (deleteStoreInput.trim().toUpperCase() !== deleteStoreKeyword) return;
+    const ok = await onDeleteStore();
+    if (ok) {
+      setDeleteStoreInput('');
+      setDeleteStoreModalOpen(false);
+    }
   };
 
   return (
@@ -626,8 +646,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {isOwner
                   ? tr(
                       lang,
-                      'Invite partners or read-only viewers with a one-time link, change roles anytime, or revoke access immediately.',
-                      'Invita socios o usuarios de solo lectura con un enlace único, cambia sus roles en cualquier momento o revoca el acceso al instante.'
+                      'Invite co-owners, partners, or read-only viewers with a one-time link, change roles anytime, or revoke access immediately.',
+                      'Invita copropietarios, socios o usuarios de solo lectura con un enlace único, cambia sus roles en cualquier momento o revoca el acceso al instante.'
                     )
                   : tr(
                       lang,
@@ -637,6 +657,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             </div>
           </div>
+          {user && (
+            <button
+              id="btn-refresh-team"
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={teamBusy}
+              onClick={() => void onRefreshTeam()}
+            >
+              <RefreshCw size={14} />{' '}
+              {teamBusy ? tr(lang, 'Refreshing…', 'Actualizando…') : tr(lang, 'Refresh', 'Actualizar')}
+            </button>
+          )}
         </div>
 
         <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -824,14 +856,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <AlertTriangle size={18} color="var(--crimson)" />
             <div>
               <h2 className="panel-title" style={{ color: 'var(--crimson)' }}>
-                {tr(lang, 'Danger Zone — Synthetic Test Data', 'Zona de peligro — Datos de prueba')}
+                {tr(lang, 'Danger Zone', 'Zona de peligro')}
               </h2>
               <div className="panel-subtitle">
-                {tr(
-                  lang,
-                  'Remove all sample records loaded for testing while keeping every real store entry intact.',
-                  'Elimina todos los registros de ejemplo cargados para pruebas sin tocar tus datos reales.'
-                )}
+                {isPrimaryOwner
+                  ? tr(
+                      lang,
+                      'Clean up sample test data or permanently delete this entire store workspace.',
+                      'Elimina datos de prueba o borra permanentemente toda esta tienda.'
+                    )
+                  : tr(
+                      lang,
+                      'Remove all sample records loaded for testing while keeping every real store entry intact.',
+                      'Elimina todos los registros de ejemplo cargados para pruebas sin tocar tus datos reales.'
+                    )}
               </div>
             </div>
           </div>
@@ -847,81 +885,124 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="synthetic-summary">
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>
-                  {syntheticBreakdown.total > 0
-                    ? tr(
-                        lang,
-                        `${syntheticBreakdown.total} synthetic test record(s) found`,
-                        `${syntheticBreakdown.total} registro(s) de prueba detectados`
-                      )
-                    : tr(
-                        lang,
-                        'No synthetic test data found in your account',
-                        'No hay datos de prueba en tu cuenta'
-                      )}
-                </div>
-                {syntheticBreakdown.total > 0 && (
-                  <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', marginTop: 4 }}>
-                    {[
-                      syntheticBreakdown.transactions > 0
-                        ? `${syntheticBreakdown.transactions} ${tr(lang, 'transactions', 'movimientos')}`
-                        : '',
-                      syntheticBreakdown.accounts > 0
-                        ? `${syntheticBreakdown.accounts} ${tr(lang, 'accounts', 'cuentas')}`
-                        : '',
-                      syntheticBreakdown.contacts > 0
-                        ? `${syntheticBreakdown.contacts} ${tr(lang, 'contacts', 'contactos')}`
-                        : '',
-                      syntheticBreakdown.documents > 0
-                        ? `${syntheticBreakdown.documents} ${tr(lang, 'quotes/invoices', 'cotizaciones/notas')}`
-                        : '',
-                      syntheticBreakdown.products > 0
-                        ? `${syntheticBreakdown.products} ${tr(lang, 'products', 'productos')}`
-                        : '',
-                      syntheticBreakdown.employees > 0
-                        ? `${syntheticBreakdown.employees} ${tr(lang, 'employees', 'empleados')}`
-                        : '',
-                      syntheticBreakdown.payroll > 0
-                        ? `${syntheticBreakdown.payroll} ${tr(lang, 'payroll entries', 'pagos de nómina')}`
-                        : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+            <>
+              <div className="synthetic-summary">
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>
+                    {syntheticBreakdown.total > 0
+                      ? tr(
+                          lang,
+                          `${syntheticBreakdown.total} synthetic test record(s) found`,
+                          `${syntheticBreakdown.total} registro(s) de prueba detectados`
+                        )
+                      : tr(
+                          lang,
+                          'No synthetic test data found in your account',
+                          'No hay datos de prueba en tu cuenta'
+                        )}
                   </div>
-                )}
+                  {syntheticBreakdown.total > 0 && (
+                    <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', marginTop: 4 }}>
+                      {[
+                        syntheticBreakdown.transactions > 0
+                          ? `${syntheticBreakdown.transactions} ${tr(lang, 'transactions', 'movimientos')}`
+                          : '',
+                        syntheticBreakdown.accounts > 0
+                          ? `${syntheticBreakdown.accounts} ${tr(lang, 'accounts', 'cuentas')}`
+                          : '',
+                        syntheticBreakdown.contacts > 0
+                          ? `${syntheticBreakdown.contacts} ${tr(lang, 'contacts', 'contactos')}`
+                          : '',
+                        syntheticBreakdown.documents > 0
+                          ? `${syntheticBreakdown.documents} ${tr(lang, 'quotes/invoices', 'cotizaciones/notas')}`
+                          : '',
+                        syntheticBreakdown.products > 0
+                          ? `${syntheticBreakdown.products} ${tr(lang, 'products', 'productos')}`
+                          : '',
+                        syntheticBreakdown.employees > 0
+                          ? `${syntheticBreakdown.employees} ${tr(lang, 'employees', 'empleados')}`
+                          : '',
+                        syntheticBreakdown.payroll > 0
+                          ? `${syntheticBreakdown.payroll} ${tr(lang, 'payroll entries', 'pagos de nómina')}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  )}
+                </div>
+
+                <div className="toolbar-group">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={seeding || purgingSynthetic || deletingStore}
+                    onClick={onSeedStore}
+                  >
+                    <Sparkles size={14} />{' '}
+                    {seeding
+                      ? tr(lang, 'Loading…', 'Cargando…')
+                      : tr(lang, 'Load sample data', 'Cargar datos de ejemplo')}
+                  </button>
+                  <button
+                    id="btn-open-purge-synthetic"
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={syntheticBreakdown.total === 0 || purgingSynthetic || deletingStore}
+                    onClick={() => {
+                      setConfirmInput('');
+                      setConfirmModalOpen(true);
+                    }}
+                  >
+                    <Trash2 size={14} />{' '}
+                    {purgingSynthetic
+                      ? tr(lang, 'Deleting…', 'Eliminando…')
+                      : tr(lang, 'Delete all synthetic data', 'Eliminar datos de prueba')}
+                  </button>
+                </div>
               </div>
 
-              <div className="toolbar-group">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={seeding || purgingSynthetic}
-                  onClick={onSeedStore}
-                >
-                  <Sparkles size={14} />{' '}
-                  {seeding
-                    ? tr(lang, 'Loading…', 'Cargando…')
-                    : tr(lang, 'Load sample data', 'Cargar datos de ejemplo')}
-                </button>
-                <button
-                  id="btn-open-purge-synthetic"
-                  type="button"
-                  className="btn btn-danger btn-sm"
-                  disabled={syntheticBreakdown.total === 0 || purgingSynthetic}
-                  onClick={() => {
-                    setConfirmInput('');
-                    setConfirmModalOpen(true);
+              {isPrimaryOwner && (
+                <div
+                  className="synthetic-summary"
+                  data-testid="danger-delete-store-section"
+                  style={{
+                    borderTop: '1px solid var(--border-subtle)',
+                    paddingTop: 16,
                   }}
                 >
-                  <Trash2 size={14} />{' '}
-                  {purgingSynthetic
-                    ? tr(lang, 'Deleting…', 'Eliminando…')
-                    : tr(lang, 'Delete all synthetic data', 'Eliminar datos de prueba')}
-                </button>
-              </div>
-            </div>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: '0.92rem', color: 'var(--crimson)' }}>
+                      {tr(lang, 'Delete entire store', 'Eliminar toda la tienda')}
+                    </div>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)', marginTop: 4 }}>
+                      {tr(
+                        lang,
+                        'Permanently erase this store and every transaction, account, contact, invoice, inventory item, employee, payroll entry, logo, team member, and pending invite. Available only to the primary store owner.',
+                        'Elimina permanentemente esta tienda y todos sus movimientos, cuentas, contactos, notas, inventario, empleados, nómina, logotipo, miembros e invitaciones. Disponible únicamente para el propietario principal.'
+                      )}
+                    </div>
+                  </div>
+                  <div className="toolbar-group">
+                    <button
+                      id="btn-open-delete-store"
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={deletingStore || purgingSynthetic}
+                      onClick={() => {
+                        setDeleteStoreInput('');
+                        setDeleteStoreModalOpen(true);
+                      }}
+                    >
+                      <Trash2 size={14} />{' '}
+                      {deletingStore
+                        ? tr(lang, 'Deleting store…', 'Eliminando tienda…')
+                        : tr(lang, 'Delete entire store', 'Eliminar toda la tienda')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -986,6 +1067,77 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   {purgingSynthetic
                     ? tr(lang, 'Deleting…', 'Eliminando…')
                     : tr(lang, 'Permanently delete', 'Eliminar permanentemente')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteStoreModalOpen && isPrimaryOwner && (
+        <div className="modal-backdrop" onClick={() => !deletingStore && setDeleteStoreModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3 style={{ color: 'var(--crimson)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AlertTriangle size={18} />
+                {tr(lang, 'Permanently delete entire store?', '¿Eliminar permanentemente toda la tienda?')}
+              </h3>
+              <button
+                className="btn btn-ghost btn-sm"
+                disabled={deletingStore}
+                onClick={() => setDeleteStoreModalOpen(false)}
+              >
+                {tr(lang, 'Close', 'Cerrar')}
+              </button>
+            </div>
+            <form onSubmit={handleConfirmDeleteStore}>
+              <div className="modal-body">
+                <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--ink-secondary)' }}>
+                  {tr(
+                    lang,
+                    `This action cannot be undone. All records, logo, team access, and pending invitations for "${effectiveStoreName || 'Tomato'}" will be permanently deleted and you will be signed out.`,
+                    `Esta acción no se puede deshacer. Todos los registros, logotipo, accesos del equipo e invitaciones pendientes de "${effectiveStoreName || 'Tomato'}" se eliminarán permanentemente y se cerrará tu sesión.`
+                  )}
+                </p>
+                <div className="field">
+                  <label htmlFor="confirm-delete-store-input">
+                    {tr(
+                      lang,
+                      `Type ${deleteStoreKeyword} to confirm:`,
+                      `Escribe ${deleteStoreKeyword} para confirmar:`
+                    )}
+                  </label>
+                  <input
+                    id="confirm-delete-store-input"
+                    type="text"
+                    autoFocus
+                    placeholder={deleteStoreKeyword}
+                    value={deleteStoreInput}
+                    onChange={(e) => setDeleteStoreInput(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="modal-foot">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={deletingStore}
+                  onClick={() => setDeleteStoreModalOpen(false)}
+                >
+                  {tr(lang, 'Cancel', 'Cancelar')}
+                </button>
+                <button
+                  id="btn-confirm-delete-store"
+                  type="submit"
+                  className="btn btn-danger"
+                  disabled={
+                    deleteStoreInput.trim().toUpperCase() !== deleteStoreKeyword || deletingStore
+                  }
+                >
+                  <Trash2 size={14} />{' '}
+                  {deletingStore
+                    ? tr(lang, 'Deleting store…', 'Eliminando tienda…')
+                    : tr(lang, 'Permanently delete store', 'Eliminar tienda permanentemente')}
                 </button>
               </div>
             </form>
