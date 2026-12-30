@@ -13,6 +13,7 @@ import {
 import { type AuthNotice } from '../hooks/useTomatoStore';
 import { tr } from '../i18n';
 import { type AppLanguage } from '../types';
+import { TomatoLogo } from './TomatoLogo';
 
 interface LoginWallViewProps {
   lang: AppLanguage;
@@ -79,20 +80,7 @@ export const LoginWallView: React.FC<LoginWallViewProps> = ({
       <div className="login-wall-topbar">
         <div className="login-wall-brand-mini">
           <div className="brand-mark" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
-              <circle cx="32" cy="37" r="21" fill="#FFFDF9" fillOpacity="0.95" />
-              <circle cx="32" cy="37" r="17" fill="#C83E2B" />
-              <path
-                d="M32 10c-2 6-8 7-13 6 4 4 9 5 13 3 4 2 9 1 13-3-5 1-11 0-13-6z"
-                fill="#1E7A56"
-              />
-              <path
-                d="M32 8v8"
-                stroke="#1E7A56"
-                strokeWidth="4"
-                strokeLinecap="round"
-              />
-            </svg>
+            <TomatoLogo size={28} />
           </div>
           <div>
             <div className="brand-title">Tomato</div>
@@ -168,20 +156,7 @@ export const LoginWallView: React.FC<LoginWallViewProps> = ({
           <section className="login-wall-auth-panel" aria-label={tr(lang, 'Sign in', 'Iniciar sesión')}>
             <div className="login-wall-auth-inner">
               <div className="login-wall-emblem" aria-hidden="true">
-                <svg width="34" height="34" viewBox="0 0 64 64" fill="none">
-                  <circle cx="32" cy="37" r="21" fill="#FFFDF9" fillOpacity="0.95" />
-                  <circle cx="32" cy="37" r="17" fill="#C83E2B" />
-                  <path
-                    d="M32 10c-2 6-8 7-13 6 4 4 9 5 13 3 4 2 9 1 13-3-5 1-11 0-13-6z"
-                    fill="#1E7A56"
-                  />
-                  <path
-                    d="M32 8v8"
-                    stroke="#1E7A56"
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                <TomatoLogo size={50} />
               </div>
 
               <h2 className="login-wall-auth-title">

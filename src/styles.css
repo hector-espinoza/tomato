@@ -260,15 +260,16 @@ h4 {
 }
 
 .brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--tomato);
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   display: grid;
   place-items: center;
   flex-shrink: 0;
   overflow: hidden;
-  box-shadow: 0 2px 8px rgba(200, 62, 43, 0.28);
+  box-shadow: var(--shadow-xs);
 }
 
 .sidebar-logo-banner {
@@ -1807,13 +1808,14 @@ tbody tr:hover {
 }
 
 .login-wall-emblem {
-  width: 58px;
-  height: 58px;
-  border-radius: 16px;
-  background: var(--tomato);
+  width: 68px;
+  height: 68px;
+  border-radius: 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   display: grid;
   place-items: center;
-  box-shadow: 0 6px 18px rgba(200, 62, 43, 0.28);
+  box-shadow: var(--shadow-sm);
 }
 
 .login-wall-auth-title {

@@ -44,6 +44,7 @@ import { ProfileView } from './components/ProfileView';
 import { TransactionModal } from './components/TransactionModal';
 import { LoginWallView } from './components/LoginWallView';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import { TomatoLogo } from './components/TomatoLogo';
 
 interface NavItemConfig {
   id: NavSection;
@@ -250,20 +251,7 @@ export function App() {
           <div className="brand-top-row">
             {!store.storeLogoUrl && (
               <div className="brand-mark" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
-                  <circle cx="32" cy="37" r="21" fill="#FFFDF9" fillOpacity="0.95" />
-                  <circle cx="32" cy="37" r="17" fill="#C83E2B" />
-                  <path
-                    d="M32 10c-2 6-8 7-13 6 4 4 9 5 13 3 4 2 9 1 13-3-5 1-11 0-13-6z"
-                    fill="#1E7A56"
-                  />
-                  <path
-                    d="M32 8v8"
-                    stroke="#1E7A56"
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                <TomatoLogo size={28} />
               </div>
             )}
             <div style={{ minWidth: 0, flex: 1 }}>
